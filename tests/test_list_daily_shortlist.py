@@ -474,3 +474,13 @@ def test_first_login_no_muestra_detalles_tecnicos() -> None:
 
     assert caught.value.message == list_module._GENERIC_MESSAGE
     assert SECRET_IN_ERROR not in caught.value.message
+
+
+def test_sin_memoria_semantica_no_pide_opencode(
+    tmp_path: Path,
+    service_calls: dict[str, Any],
+) -> None:
+    """La página web sin clave: no exige OpenCode y pasa `ai=None`."""
+    list_daily_shortlist(environ={}, semantic_memory=False, **_paths(tmp_path))
+
+    assert service_calls["kwargs"]["ai"] is None

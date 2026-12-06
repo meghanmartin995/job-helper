@@ -69,13 +69,15 @@ def chrome_executable() -> str:
     return candidates[0] if candidates else "google-chrome"
 
 
-def chrome_arguments(*, profile_dir: Path, port: int) -> list[str]:
+def chrome_arguments(
+    *, profile_dir: Path, port: int, start_url: str = "about:blank"
+) -> list[str]:
     """Devuelve la línea de comandos auditada, con su perfil y su puerto."""
     return [
         chrome_executable(),
         f"--remote-debugging-port={port}",
         f"--user-data-dir={profile_dir}",
-        "about:blank",
+        start_url,
     ]
 
 
@@ -88,6 +90,28 @@ def _spawn(arguments: list[str]) -> Any:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
+
+
+def chrome_running(
+    port_file: str | Path = DEFAULT_PORT_FILE,
+    port_ready: Callable[[int], bool] | None = None,
+) -> bool:
+    """Dice si el Chrome del perfil responde, y deja su puerto en `port_file`.
+
+    Mira primero el puerto de `port_file` y después el puerto por defecto:
+    `ChromeSession.close()` borra el fichero aunque Chrome siga abierto.
+    """
+    ready = port_ready if port_ready is not None else _devtools_ready
+    port_path = Path(port_file)
+    try:
+        port = int(port_path.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        port = DEFAULT_PORT
+    if not valid_port(port) or not ready(port):
+        return False
+    port_path.parent.mkdir(parents=True, exist_ok=True)
+    port_path.write_text(f"{port}\n", encoding="utf-8")
+    return True
 
 
 def _devtools_ready(port: int) -> bool:
@@ -109,6 +133,7 @@ def open_chrome(
     launcher: Callable[[list[str]], Any] = _spawn,
     port_ready: Callable[[int], bool] = _devtools_ready,
     sleeper: Callable[[float], None] = sleep,
+    start_url: str = "about:blank",
 ) -> int:
     """Lanza Chrome, espera a su puerto y escribe `port_file`. Devuelve el puerto.
 
@@ -120,7 +145,9 @@ def open_chrome(
         raise OpenChromeError(f"El puerto debe estar entre {_MIN_PORT} y {_MAX_PORT}.")
     port_path = Path(port_file)
     port_path.unlink(missing_ok=True)
-    arguments = chrome_arguments(profile_dir=Path(profile_dir).resolve(), port=port)
+    arguments = chrome_arguments(
+        profile_dir=Path(profile_dir).resolve(), port=port, start_url=start_url
+    )
     try:
         process = launcher(arguments)
     except OSError as cause:

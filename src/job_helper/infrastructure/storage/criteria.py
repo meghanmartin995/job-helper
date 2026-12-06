@@ -146,3 +146,25 @@ def _raise(path: Path, field: str, cause: BaseException | None = None) -> None:
     if cause is None:
         raise CriteriaLoadError(path=path, field=field)
     raise CriteriaLoadError(path=path, field=field) from cause
+
+
+def save_criteria(document: dict[str, Any], path: str | Path) -> Criteria:
+    """Escribe `document` como YAML en `path` solo si carga como `Criteria`.
+
+    Escribe primero un fichero temporal al lado y lo valida con `load_criteria`;
+    si no carga, lo borra y `path` queda como estaba.
+    """
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    draft = target.with_name(target.name + ".tmp")
+    draft.write_text(
+        yaml.safe_dump(document, allow_unicode=True, sort_keys=False),
+        encoding="utf-8",
+    )
+    try:
+        criteria = load_criteria(draft)
+    except CriteriaLoadError:
+        draft.unlink(missing_ok=True)
+        raise
+    draft.replace(target)
+    return criteria

@@ -46,6 +46,31 @@ job-helper es una ayuda personal para la búsqueda de empleo. Recoge ofertas de 
 
 7. Abre el notebook de la shortlist diaria y ejecuta sus celdas en orden, como se describe en «Notebook de la shortlist diaria».
 
+## Página web
+
+La forma más sencilla de usar job-helper es su página local. Solo hace falta uv y Chrome. Desde la raíz del proyecto:
+
+```bash
+uv run job-helper
+```
+
+Se abre `http://127.0.0.1:8780/` en el navegador, con dos pasos la primera vez:
+
+1. **¿Qué buscas?** Puesto, dónde, modalidad, nivel, salario mínimo y las tecnologías que dominas. La página escribe `profile.md`, `criteria.yaml` y `data/setup.json` por ti. «Preferencias» vuelve a abrir el formulario.
+2. **Conecta LinkedIn.** «Abrir LinkedIn» abre Chrome con el perfil dedicado en la página de inicio de sesión. Inicias sesión a mano y vuelves.
+
+Después, «Buscar ofertas» lanza la shortlist y muestra cada oferta con su puntuación; «Detalles» enseña las seis subpuntuaciones.
+
+Sin clave de la API de OpenCode, la página no usa la memoria semántica: no hace falta Docker ni Qdrant, y la puntuación sale igual, porque no lee la memoria. Con `OPENCODE_BASE_URL` y `OPENCODE_API_KEY` en `.env`, la página carga el `.env` y guarda la memoria como el notebook. La página solo escucha en `127.0.0.1`.
+
+Para enseñarla sin LinkedIn, con ofertas de ejemplo (el formulario no escribe nada):
+
+```bash
+uv run job-helper --demo
+```
+
+El código está en `src/job_helper/web/`: `server.py` (servidor de la biblioteca estándar, solo llama a `job_helper.bootstrap`) e `index.html`. El formulario lo convierte en ficheros `job_helper.bootstrap.setup`.
+
 ## Perfil y criterios
 
 Los ficheros reales `profile.md` y `criteria.yaml` no se suben: `.gitignore` los deja fuera. El repositorio solo guarda las plantillas `profile.example.md` y `criteria.example.yaml`.

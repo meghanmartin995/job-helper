@@ -339,3 +339,31 @@ def test_borrado_pasa_el_historial_bajo_data_dir(
     bootstrap_package.build_purge_old_offers_service(data_dir=data_dir, ai=_ai())
 
     assert captured["history_db_path"] == data_dir / MEM0_HISTORY_FILE
+
+
+def test_sin_ajustes_de_ia_no_crea_mem0(
+    tmp_path: Path,
+    mem0_calls: list[tuple[tuple[Any, ...], dict[str, Any]]],
+    no_network: None,
+) -> None:
+    """Con `ai=None` no se usa la API de OpenCode ni Qdrant (página web)."""
+    service = build_daily_shortlist_service(
+        page=FakePage(),
+        profile_path=tmp_path / "profile.md",
+        criteria_path=tmp_path / "criteria.yaml",
+        data_dir=tmp_path / "data",
+        ai=None,
+    )
+    assert callable(service)
+    assert mem0_calls == []
+
+
+def test_no_semantic_memory_no_guarda_nada() -> None:
+    from datetime import datetime, timezone
+
+    from job_helper.application.semantic_memory import SemanticMemory
+    from job_helper.infrastructure.storage.no_memory import NoSemanticMemory
+
+    memory = NoSemanticMemory()
+    assert isinstance(memory, SemanticMemory)
+    assert memory.forget_offers_saved_before(datetime.now(timezone.utc)) == 0

@@ -63,6 +63,7 @@ def list_daily_shortlist(
     profile_path: Path,
     criteria_path: Path,
     data_dir: Path,
+    semantic_memory: bool = True,
 ) -> Shortlist:
     """Ejecuta la shortlist diaria con Chrome y devuelve la lista de ofertas.
 
@@ -75,9 +76,12 @@ def list_daily_shortlist(
     El trabajo con Chrome corre en un hilo propio: la API síncrona de
     Playwright rechaza arrancar si el hilo tiene un loop de asyncio activo,
     como ocurre en el kernel de Jupyter. El hilo no hereda ese loop.
+
+    Con `semantic_memory=False` no se exige la configuración de OpenCode ni
+    se guarda nada en la memoria semántica.
     """
     try:
-        ai = AiSettings.from_env(environ)
+        ai = AiSettings.from_env(environ) if semantic_memory else None
         with ThreadPoolExecutor(max_workers=1) as pool:
             future = pool.submit(
                 _run_with_chrome,
@@ -97,7 +101,7 @@ def list_daily_shortlist(
 
 def _run_with_chrome(
     *,
-    ai: AiSettings,
+    ai: AiSettings | None,
     profile_path: Path,
     criteria_path: Path,
     data_dir: Path,

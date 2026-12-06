@@ -1,0 +1,435 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Job helper</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
+<style>
+  :root {
+    --bg: #ffffff;
+    --surface: #ffffff;
+    --subtle: #f6f8fa;
+    --text: #0a2540;
+    --muted: #64748b;
+    --line: #e6ebf1;
+    --accent: #635bff;
+    --accent-soft: #eeedff;
+    --good: #0e9f6e;
+    --ok: #c27c0e;
+    --low: #94a3b8;
+    --danger: #df1b41;
+    --shadow: 0 1px 2px rgba(10, 37, 64, .04), 0 2px 8px rgba(10, 37, 64, .04);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0b1220;
+      --surface: #111a2b;
+      --subtle: #162135;
+      --text: #e6edf6;
+      --muted: #8b9bb2;
+      --line: #1f2c42;
+      --accent: #8a84ff;
+      --accent-soft: #1d1f45;
+      --good: #34c38f;
+      --ok: #e0a43a;
+      --low: #5b6b84;
+      --danger: #ff5c7a;
+      --shadow: none;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 15px/1.5 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  [hidden] { display: none !important; }
+  .wrap { max-width: 640px; margin: 0 auto; padding: 48px 16px 80px; }
+  header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 40px; min-height: 30px; }
+  .brand { font-weight: 600; letter-spacing: -.01em; display: flex; align-items: center; gap: 8px; }
+  .dot { width: 10px; height: 10px; border-radius: 3px; background: var(--accent); }
+  .head-right { display: flex; align-items: center; gap: 8px; }
+  .tag { font-size: 12px; color: var(--accent); background: var(--accent-soft); padding: 2px 8px; border-radius: 99px; font-weight: 500; }
+  .step { font-size: 13px; color: var(--muted); margin: 0 0 8px; }
+  h1 { font-size: 28px; line-height: 1.2; letter-spacing: -.02em; font-weight: 600; margin: 0 0 6px; }
+  .sub { color: var(--muted); margin: 0 0 24px; }
+  button {
+    font: inherit; font-weight: 500; cursor: pointer; border: 0; border-radius: 8px;
+    padding: 10px 16px; display: inline-flex; align-items: center; gap: 8px;
+    transition: background .15s, opacity .15s;
+  }
+  .primary { background: var(--accent); color: #fff; }
+  .primary:hover { filter: brightness(1.05); }
+  .primary:disabled { opacity: .55; cursor: default; filter: none; }
+  .ghost { background: transparent; color: var(--accent); padding: 4px 8px; }
+  .ghost:hover { background: var(--accent-soft); }
+  .quiet { background: transparent; color: var(--muted); padding: 4px 8px; font-size: 14px; }
+  .quiet:hover { color: var(--text); }
+  button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .spinner { width: 14px; height: 14px; border: 2px solid rgba(255,255,255,.4); border-top-color: #fff; border-radius: 50%; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
+  .panel { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); }
+
+  form { display: grid; gap: 18px; }
+  .field { display: grid; gap: 6px; }
+  .field > span { font-size: 14px; font-weight: 500; }
+  .field small { color: var(--muted); font-weight: 400; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  input, select {
+    font: inherit; color: var(--text); background: var(--surface);
+    border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; width: 100%;
+    transition: border-color .15s;
+  }
+  input:hover, select:hover { border-color: var(--low); }
+  input::placeholder { color: var(--low); }
+  .suffix { position: relative; }
+  .suffix input { padding-right: 64px; }
+  .suffix em { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); color: var(--muted); font-style: normal; font-size: 14px; pointer-events: none; }
+  .seg { display: flex; border: 1px solid var(--line); border-radius: 8px; padding: 3px; gap: 3px; background: var(--subtle); }
+  .seg label { flex: 1; }
+  .seg input { position: absolute; opacity: 0; pointer-events: none; width: 1px; }
+  .seg span { display: block; text-align: center; padding: 6px 8px; border-radius: 6px; font-size: 14px; color: var(--muted); cursor: pointer; transition: background .15s, color .15s; }
+  .seg input:checked + span { background: var(--surface); color: var(--text); box-shadow: var(--shadow); font-weight: 500; }
+  .seg input:focus-visible + span { outline: 2px solid var(--accent); }
+
+  .results { margin-top: 32px; display: grid; gap: 12px; }
+  .meta { color: var(--muted); font-size: 13px; margin: 32px 0 -16px; }
+  .card { padding: 16px; display: grid; grid-template-columns: auto 1fr auto; gap: 16px; align-items: start; }
+  .score { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; font-weight: 600; font-size: 15px; position: relative; }
+  .score svg { position: absolute; inset: 0; transform: rotate(-90deg); }
+  .title { font-weight: 600; margin: 0; letter-spacing: -.01em; }
+  .info { color: var(--muted); font-size: 14px; margin: 2px 0 0; }
+  .open { color: var(--accent); text-decoration: none; font-weight: 500; font-size: 14px; white-space: nowrap; padding-top: 2px; }
+  .open:hover { text-decoration: underline; }
+  .more { grid-column: 2 / 4; margin: -6px 0 0 -8px; font-size: 13px; }
+  .details { grid-column: 2 / 4; display: none; padding-top: 4px; }
+  .card.expanded .details { display: block; }
+  .bar { display: grid; grid-template-columns: 150px 1fr 32px; gap: 12px; align-items: center; font-size: 13px; padding: 3px 0; }
+  .bar span:first-child { color: var(--muted); }
+  .track { height: 4px; background: var(--subtle); border-radius: 2px; overflow: hidden; }
+  .fill { height: 100%; background: var(--accent); border-radius: 2px; }
+  .bar span:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .chip { font-size: 12px; border: 1px solid var(--line); border-radius: 99px; padding: 1px 8px; color: var(--muted); }
+
+  .skeleton { height: 76px; border-radius: 12px; background: linear-gradient(90deg, var(--subtle) 0%, var(--line) 50%, var(--subtle) 100%); background-size: 200% 100%; animation: shimmer 1.4s ease infinite; }
+  @keyframes shimmer { to { background-position: -200% 0; } }
+
+  .notice { padding: 14px 16px; border-radius: 10px; font-size: 14px; margin-top: 24px; }
+  .notice.error { border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent); color: var(--danger); background: color-mix(in srgb, var(--danger) 6%, transparent); }
+  .empty { text-align: center; color: var(--muted); padding: 40px 16px; }
+
+  @media (max-width: 520px) {
+    .wrap { padding-top: 28px; }
+    .grid2 { grid-template-columns: 1fr; }
+    .card { grid-template-columns: auto 1fr; }
+    .open { grid-column: 2; }
+    .more, .details { grid-column: 1 / 3; margin-left: 0; }
+    .bar { grid-template-columns: 110px 1fr 28px; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand"><span class="dot"></span>Job helper</div>
+    <div class="head-right">
+      <span class="tag" id="demo" hidden>Demo</span>
+      <button class="quiet" id="edit" hidden>Preferencias</button>
+    </div>
+  </header>
+
+  <!-- Paso 1: qué buscas -->
+  <section id="view-setup" hidden>
+    <p class="step" id="setup-step">Paso 1 de 2</p>
+    <h1>¿Qué buscas?</h1>
+    <p class="sub">Con esto buscamos y puntuamos las ofertas.</p>
+    <form id="setup-form" novalidate>
+      <label class="field"><span>Puesto</span>
+        <input name="role" placeholder="Frontend developer" autocomplete="off" required>
+      </label>
+      <div class="grid2">
+        <label class="field"><span>Dónde</span>
+          <select name="location">
+            <option>Madrid</option>
+            <option>Madrid y alrededores</option>
+            <option>España</option>
+            <option>Unión Europea</option>
+            <option>Polonia</option>
+          </select>
+        </label>
+        <label class="field"><span>Salario mínimo</span>
+          <div class="suffix"><input name="salary" inputmode="numeric" placeholder="30000"><em>€ / año</em></div>
+        </label>
+      </div>
+      <div class="field"><span>Modalidad</span>
+        <div class="seg" role="radiogroup">
+          <label><input type="radio" name="modality" value="remote" checked><span>Remoto</span></label>
+          <label><input type="radio" name="modality" value="hybrid"><span>Híbrido</span></label>
+          <label><input type="radio" name="modality" value="onsite"><span>Presencial</span></label>
+        </div>
+      </div>
+      <div class="field"><span>Nivel</span>
+        <div class="seg" role="radiogroup">
+          <label><input type="radio" name="seniority" value="junior" checked><span>Junior</span></label>
+          <label><input type="radio" name="seniority" value="mid"><span>Mid</span></label>
+          <label><input type="radio" name="seniority" value="senior"><span>Senior</span></label>
+        </div>
+      </div>
+      <label class="field"><span>Lo que dominas</span>
+        <input name="skills" placeholder="React, TypeScript, CSS" autocomplete="off">
+      </label>
+      <label class="field"><span>Aprendiendo <small>· opcional</small></span>
+        <input name="learning" placeholder="Node.js" autocomplete="off">
+      </label>
+      <div class="row">
+        <button class="primary" type="submit" id="setup-save">Continuar</button>
+        <button class="quiet" type="button" id="setup-cancel" hidden>Cancelar</button>
+      </div>
+    </form>
+  </section>
+
+  <!-- Paso 2: LinkedIn -->
+  <section id="view-connect" hidden>
+    <p class="step" id="connect-step">Paso 2 de 2</p>
+    <h1>Conecta LinkedIn</h1>
+    <p class="sub" id="connect-sub">Inicia sesión en la ventana que se abre y vuelve aquí.</p>
+    <div class="row">
+      <button class="primary" id="connect-open">Abrir LinkedIn</button>
+      <button class="ghost" id="connect-done" hidden>Ya he iniciado sesión</button>
+    </div>
+  </section>
+
+  <!-- Ofertas -->
+  <section id="view-main" hidden>
+    <h1>Tus ofertas de hoy</h1>
+    <p class="sub">Hasta cinco ofertas de LinkedIn que encajan contigo.</p>
+    <button class="primary" id="search">Buscar ofertas</button>
+    <p class="meta" id="meta" hidden></p>
+    <div class="results" id="results" aria-live="polite"></div>
+  </section>
+
+  <div id="notice"></div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const VIEWS = ["setup", "connect", "main"];
+let status = null;
+let poll = null;
+let connected = false;
+
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const tone = (n) => n >= 80 ? "var(--good)" : n >= 60 ? "var(--ok)" : "var(--low)";
+const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+
+async function api(path, body) {
+  const res = await fetch(path, body === undefined ? {} : {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return res.json();
+}
+
+function show(view) {
+  VIEWS.forEach((v) => { $(`view-${v}`).hidden = v !== view; });
+  $("edit").hidden = view !== "main" || !status.preferences;
+  showNotice("");
+}
+
+function showNotice(message) {
+  $("notice").innerHTML = message
+    ? `<div class="notice error" role="alert">${esc(message)}</div>` : "";
+}
+
+function route() {
+  const firstRun = !status.preferences;
+  if (firstRun) {
+    fillForm(status.setup);
+    $("setup-step").hidden = false;
+    $("setup-cancel").hidden = true;
+    show("setup");
+  } else if (!status.chrome && !connected) {
+    $("connect-step").hidden = status.setup === null ? true : false;
+    show("connect");
+  } else {
+    show("main");
+  }
+}
+
+async function refresh() {
+  status = await api("/api/status");
+  $("demo").hidden = !status.demo;
+  return status;
+}
+
+/* Paso 1 */
+function fillForm(setup) {
+  if (!setup) return;
+  const form = $("setup-form");
+  for (const [key, value] of Object.entries(setup)) {
+    const field = form.elements[key];
+    if (!field) continue;
+    if (field instanceof RadioNodeList) {
+      [...field].forEach((r) => { r.checked = r.value === value; });
+    } else {
+      field.value = value;
+    }
+  }
+}
+
+$("setup-form").onsubmit = async (event) => {
+  event.preventDefault();
+  const answers = Object.fromEntries(new FormData(event.target));
+  const btn = $("setup-save");
+  btn.disabled = true;
+  const r = await api("/api/setup", answers);
+  btn.disabled = false;
+  if (!r.ok) return showNotice(r.message);
+  await refresh();
+  if (status.demo) status.preferences = true;
+  route();
+};
+
+$("edit").onclick = () => {
+  fillForm(status.setup);
+  $("setup-step").hidden = true;
+  $("setup-cancel").hidden = false;
+  $("setup-save").textContent = "Guardar";
+  show("setup");
+};
+$("setup-cancel").onclick = () => show("main");
+
+/* Paso 2 */
+$("connect-open").onclick = async () => {
+  const btn = $("connect-open");
+  btn.disabled = true;
+  btn.textContent = "Abriendo…";
+  const r = await api("/api/chrome", {});
+  btn.disabled = false;
+  btn.textContent = "Abrir LinkedIn";
+  if (!r.ok) return showNotice(r.message);
+  showNotice("");
+  btn.hidden = true;
+  $("connect-done").hidden = false;
+  $("connect-done").className = "primary";
+};
+
+$("connect-done").onclick = () => {
+  connected = true;
+  show("main");
+};
+
+/* Ofertas */
+function setRunning(elapsed) {
+  const btn = $("search");
+  btn.disabled = true;
+  btn.innerHTML = `<span class="spinner"></span>Buscando… ${clock(elapsed || 0)}`;
+  $("meta").hidden = true;
+  if (!$("results").querySelector(".skeleton")) {
+    $("results").innerHTML = '<div class="skeleton"></div>'.repeat(3);
+  }
+}
+
+function setIdle(label) {
+  const btn = $("search");
+  btn.disabled = false;
+  btn.textContent = label;
+}
+
+function ring(total) {
+  const r = 20, c = 2 * Math.PI * r, color = tone(total);
+  return `<div class="score" style="color:${color}">
+    <svg viewBox="0 0 44 44"><circle cx="22" cy="22" r="${r}" fill="none" stroke="var(--line)" stroke-width="3"/>
+    <circle cx="22" cy="22" r="${r}" fill="none" stroke="${color}" stroke-width="3" stroke-linecap="round"
+      stroke-dasharray="${c}" stroke-dashoffset="${c * (1 - total / 100)}"/></svg>${total}</div>`;
+}
+
+function render(offers) {
+  const meta = $("meta");
+  meta.hidden = !offers.length;
+  meta.textContent = `${offers.length} ${offers.length === 1 ? "oferta" : "ofertas"}`;
+  if (!offers.length) {
+    $("results").innerHTML = '<div class="empty panel">Hoy no hay ofertas nuevas que encajen.</div>';
+    return;
+  }
+  $("results").innerHTML = offers.map((o, i) => {
+    const info = [o.company, o.location, o.modality].filter(Boolean).map(esc).join(" · ");
+    const bars = o.scores.map((s) => `<div class="bar"><span>${esc(s.label)}</span>
+      <div class="track"><div class="fill" style="width:${s.value}%"></div></div><span>${s.value}</span></div>`).join("");
+    const chips = o.signals.length
+      ? `<div class="chips">${o.signals.map((s) => `<span class="chip">${esc(s)}</span>`).join("")}</div>` : "";
+    return `<article class="panel card" id="card-${i}">
+      ${ring(o.total)}
+      <div><p class="title">${esc(o.title)}</p><p class="info">${info}</p></div>
+      <a class="open" href="${esc(o.url)}" target="_blank" rel="noopener">Ver oferta ↗</a>
+      <button class="ghost more" aria-expanded="false" data-card="${i}">Detalles</button>
+      <div class="details">${bars}${chips}</div>
+    </article>`;
+  }).join("");
+  document.querySelectorAll(".more").forEach((btn) => {
+    btn.onclick = () => {
+      const card = $(`card-${btn.dataset.card}`);
+      const open = card.classList.toggle("expanded");
+      btn.setAttribute("aria-expanded", open);
+      btn.textContent = open ? "Ocultar" : "Detalles";
+    };
+  });
+}
+
+function apply(state) {
+  if (state.status === "running") {
+    setRunning(state.elapsed);
+    if (!poll) poll = setInterval(async () => apply(await api("/api/search")), 1000);
+    return;
+  }
+  clearInterval(poll);
+  poll = null;
+  if (state.status === "done") {
+    showNotice("");
+    render(state.offers);
+    setIdle("Buscar de nuevo");
+  } else if (state.status === "error") {
+    $("results").innerHTML = "";
+    $("meta").hidden = true;
+    showNotice(state.message);
+    setIdle("Reintentar");
+  }
+}
+
+$("search").onclick = async () => {
+  showNotice("");
+  await refresh();
+  if (!status.chrome && !status.demo) {
+    connected = false;
+    $("connect-step").hidden = true;
+    $("connect-open").hidden = false;
+    $("connect-done").hidden = true;
+    $("connect-sub").textContent = "Chrome está cerrado. Ábrelo y comprueba que sigues con la sesión iniciada.";
+    return show("connect");
+  }
+  apply(await api("/api/search", {}));
+};
+
+(async () => {
+  await refresh();
+  const state = await api("/api/search");
+  if (state.status !== "idle") {
+    connected = true;
+    show("main");
+    apply(state);
+  } else {
+    route();
+  }
+})();
+</script>
+</body>
+</html>
