@@ -390,3 +390,38 @@ def test_main_devuelve_uno_si_el_arranque_falla(
 
     assert module.main([]) == 1
     assert "no respondió" in capsys.readouterr().err
+
+
+def test_chrome_running_reescribe_el_puerto_si_falta(tmp_path) -> None:
+    from job_helper.infrastructure.browser.open_chrome import (
+        DEFAULT_PORT,
+        chrome_running,
+    )
+
+    port_file = tmp_path / "data" / "chrome-port"
+    asked: list[int] = []
+
+    def ready(port: int) -> bool:
+        asked.append(port)
+        return True
+
+    assert chrome_running(port_file, port_ready=ready) is True
+    assert asked == [DEFAULT_PORT]
+    assert port_file.read_text(encoding="utf-8") == f"{DEFAULT_PORT}\n"
+
+
+def test_chrome_running_falso_si_no_responde(tmp_path) -> None:
+    from job_helper.infrastructure.browser.open_chrome import chrome_running
+
+    port_file = tmp_path / "chrome-port"
+    port_file.write_text("9333\n", encoding="utf-8")
+    assert chrome_running(port_file, port_ready=lambda port: False) is False
+
+
+def test_chrome_arguments_admite_url_de_inicio(tmp_path) -> None:
+    from job_helper.infrastructure.browser.open_chrome import chrome_arguments
+
+    arguments = chrome_arguments(
+        profile_dir=tmp_path, port=9222, start_url="https://www.linkedin.com/login"
+    )
+    assert arguments[-1] == "https://www.linkedin.com/login"
