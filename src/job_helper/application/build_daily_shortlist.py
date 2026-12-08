@@ -88,4 +88,6 @@ def _score(offer: JobOffer, terms: ProfileTerms, criteria: Criteria) -> ScoredOf
         company_trust_signals=offer.company_trust_signals,
         company_size=offer.company_size,
         fit=score_offer(offer, terms, criteria),
+        salary=offer.salary,
+        posted_ago=offer.posted_ago,
     )

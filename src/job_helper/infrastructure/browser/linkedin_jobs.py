@@ -280,6 +280,8 @@ class LinkedInJobSearch:
                 "hiring_contact": detail.hiring_contact,
                 "company_trust_signals": detail.company_trust_signals,
                 "company_size": detail.company_size,
+                "salary": detail.salary,
+                "posted_ago": detail.posted_ago,
             }
         )
 

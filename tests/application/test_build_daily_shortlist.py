@@ -40,7 +40,7 @@ from job_helper.domain.criteria import (
     Search,
 )
 from job_helper.domain.fit_score import FitScore
-from job_helper.domain.job_offer import JobOffer
+from job_helper.domain.job_offer import AnnualSalary, JobOffer
 from job_helper.domain.modality import Modality
 from job_helper.domain.offer_state import OfferState
 from job_helper.domain.profile_terms import ProfileTerms
@@ -736,3 +736,23 @@ def test_la_shortlist_no_llama_al_borrado(monkeypatch: pytest.MonkeyPatch) -> No
     assert harness.memory is not None
     assert harness.memory.forget_calls == []
     assert "forget_offers_saved_before" not in events
+
+
+def test_la_shortlist_lleva_salario_y_antiguedad(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _fixed_scores(monkeypatch, {"1": 90, "2": 80})
+    salary = AnnualSalary(minimum=40000, maximum=50000)
+    offers = (
+        _offer("1", salary=salary, posted_ago="hace 2 días"),
+        _offer("2"),
+    )
+    harness = Harness(offers=FakeOfferSource(offers, events=[]))
+
+    shortlist = harness.execute()
+
+    first, second = shortlist.offers
+    assert first.salary == salary
+    assert first.posted_ago == "hace 2 días"
+    assert second.salary is None
+    assert second.posted_ago is None

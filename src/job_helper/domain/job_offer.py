@@ -20,6 +20,18 @@ class AnnualSalary(DomainModel):
     minimum: int | None
     maximum: int | None
 
+    def label(self) -> str:
+        """Texto para mostrar: «40.000–50.000 €/año» o «45.000 €/año»."""
+        low, high = self.minimum, self.maximum
+        if low is not None and high is not None and low != high:
+            return f"{_euros(low)}–{_euros(high)} €/año"
+        value = high if high is not None else low
+        return f"{_euros(value)} €/año" if value is not None else "no publicado"
+
+
+def _euros(value: int) -> str:
+    return f"{value:,}".replace(",", ".")
+
 
 class JobOffer(DomainModel):
     linkedin_id: str
@@ -36,3 +48,4 @@ class JobOffer(DomainModel):
     sector: str | None = None
     company_trust_signals: tuple[CompanyTrustSignal, ...] = ()
     company_size: tuple[int, int] | None = None
+    posted_ago: str | None = None

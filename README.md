@@ -101,6 +101,8 @@ La prueba de sesión cerrada puede dejar `data/run-block`. Mientras ese fichero 
 
 `build_daily_shortlist`, en `job_helper.application.build_daily_shortlist`, lee el perfil y los criterios, recolecta ofertas, puntúa cada una y devuelve como máximo cinco. Solo entran las ofertas con total igual o superior a `limits.fit_threshold`, ordenadas de mayor a menor total. Cada oferta muestra sus seis subpuntuaciones, su total y sus señales de confianza.
 
+Cada oferta muestra también el salario ofrecido y cuándo se publicó. `extract_salary` y `extract_posted_ago`, en `job_helper.domain.offer_facts`, los leen del texto visible del detalle. El salario solo cuenta si es anual en euros («40.000 € - 50.000 €/año», «€45K/yr»); un sueldo por mes o por hora se ignora. Se busca primero fuera de la descripción y, si no hay, dentro. La antigüedad («hace 3 días», «2 weeks ago») se muestra siempre en español. Sin salario, el notebook muestra «no publicado». El salario leído alimenta también la subpuntuación de salario, que antes nunca recibía datos.
+
 La puntuación es determinista: no usa modelos ni azar. Seis subpuntuaciones de 0 a 100, con los pesos de `rubric` de `criteria.yaml`, forman el total: encaje del stack, nivel de seniority, modalidad y ubicación, salario, señales de confianza de la empresa y tamaño de empresa. Las exclusiones de `exclude_offer` son el único filtro duro; las señales y el tamaño pesan en el total, pero no excluyen una oferta.
 
 Cada ejecución marca como `visto` cada oferta que devuelve la recolección, pase o no el umbral. Las ofertas `visto`, `rechazado` o `aplicado` no se vuelven a abrir ni entran en el resumen. `OfferStateStore` tiene los atajos `mark_rejected` y `mark_applied`; hoy no hay CLI ni celda del notebook que los llame.

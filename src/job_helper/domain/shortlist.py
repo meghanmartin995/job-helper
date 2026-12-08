@@ -17,7 +17,7 @@ from typing import Final
 
 from job_helper.domain.criteria import Limits
 from job_helper.domain.fit_score import FitScore
-from job_helper.domain.job_offer import CompanyTrustSignal
+from job_helper.domain.job_offer import AnnualSalary, CompanyTrustSignal
 from job_helper.domain.modality import Modality
 from job_helper.domain.model import DomainModel
 
@@ -34,6 +34,8 @@ class ScoredOffer(DomainModel):
     company_trust_signals: tuple[CompanyTrustSignal, ...]
     company_size: tuple[int, int] | None
     fit: FitScore
+    salary: AnnualSalary | None = None
+    posted_ago: str | None = None
 
 
 class Shortlist(DomainModel):

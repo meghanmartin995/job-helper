@@ -21,6 +21,7 @@ import pytest
 import job_helper
 from job_helper.application.browser_session import BrowserSessionError
 from job_helper.domain.fit_score import FitScore
+from job_helper.domain.job_offer import AnnualSalary
 from job_helper.domain.modality import Modality
 from job_helper.domain.shortlist import ScoredOffer, Shortlist
 
@@ -406,3 +407,25 @@ def test_celda_de_primer_login_muestra_mensajes_sin_traza(
     assert SECRET not in out
     assert "Traceback" not in out
     assert "No se pudo abrir el navegador para iniciar sesión." in out
+
+
+def test_muestra_salario_ofrecido_y_antiguedad(
+    project: Path,
+    fake_bootstrap: FakeBootstrap,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Cada oferta muestra su salario o «no publicado», y cuándo se publicó."""
+    with_data = _offer(1, 90).model_copy(
+        update={
+            "salary": AnnualSalary(minimum=40000, maximum=50000),
+            "posted_ago": "hace 3 días",
+        }
+    )
+    fake_bootstrap.result = Shortlist(offers=(with_data, _offer(2, 80)))
+
+    _, out = _validate_and_run(capsys=capsys)
+
+    assert "Salario ofrecido: 40.000–50.000 €/año" in out
+    assert "Salario ofrecido: no publicado" in out
+    assert out.count("Publicada: hace 3 días") == 1
+    assert out.count("Publicada:") == 1

@@ -275,6 +275,8 @@ def test_extract_is_pure_and_returns_optional_texts() -> None:
         "hiring_contact",
         "company_trust_signals",
         "company_size",
+        "salary",
+        "posted_ago",
     }
     assert isinstance(detail.description, str)
     assert isinstance(detail.hiring_contact, str)
@@ -338,6 +340,8 @@ def test_only_derived_fields_are_kept() -> None:
         "hiring_contact",
         "company_trust_signals",
         "company_size",
+        "salary",
+        "posted_ago",
     }
     assert set(detail.model_dump()) == set(OfferDetail.model_fields)
     assert detail.description == "Modelado de datos y pipelines."

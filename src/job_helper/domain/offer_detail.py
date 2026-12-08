@@ -18,8 +18,9 @@ from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from typing import Final
 
-from job_helper.domain.job_offer import CompanyTrustSignal
+from job_helper.domain.job_offer import AnnualSalary, CompanyTrustSignal
 from job_helper.domain.model import DomainModel
+from job_helper.domain.offer_facts import extract_posted_ago, extract_salary
 from job_helper.domain.text_match import contains_term, normalize
 
 _DESCRIPTION_HEADING: Final = normalize("Descripción")
@@ -127,6 +128,8 @@ class OfferDetail(DomainModel):
     hiring_contact: str | None = None
     company_trust_signals: tuple[CompanyTrustSignal, ...] = ()
     company_size: tuple[int, int] | None = None
+    salary: AnnualSalary | None = None
+    posted_ago: str | None = None
 
 
 def extract_offer_detail(html: str) -> OfferDetail:
@@ -145,12 +148,16 @@ def extract_offer_detail(html: str) -> OfferDetail:
     builder.close()
 
     units = _collect_units(builder.root)
-    signals, size = _trust_signals_and_size(_outside_text(units))
+    outside = _outside_text(units)
+    description = _section_text(units, _DESCRIPTION_HEADING)
+    signals, size = _trust_signals_and_size(outside)
     return OfferDetail(
-        description=_section_text(units, _DESCRIPTION_HEADING),
+        description=description,
         hiring_contact=_section_text(units, _HIRING_TEAM_HEADING),
         company_trust_signals=signals,
         company_size=size,
+        salary=extract_salary(outside) or extract_salary(description),
+        posted_ago=extract_posted_ago(outside),
     )
 
 
