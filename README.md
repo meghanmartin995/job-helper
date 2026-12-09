@@ -1,6 +1,6 @@
 # job-helper
 
-job-helper es una ayuda personal para la búsqueda de empleo. Recoge ofertas de LinkedIn desde un Chrome controlado por CDP, las puntúa de forma determinista contra el perfil de la persona y le deja cada día una shortlist de hasta cinco ofertas. Guarda una memoria semántica con Mem0; sus embeddings usan la API de OpenCode en lugar del modelo local de Ollama que estaba previsto. Mem0 se llama sin inferencia: no extrae hechos ni usa el chat al guardar. La forma normal de listar las ofertas es el notebook `notebooks/daily_shortlist.ipynb`, de Jupyter. El paquete Python está en `src/job_helper/`, y las capas y sus fronteras están en `docs/ARCHITECTURE.md`.
+job-helper es una ayuda personal para la búsqueda de empleo. Recoge ofertas de LinkedIn desde un Chrome controlado por CDP, las puntúa de forma determinista contra el perfil de la persona y le deja cada día una shortlist de hasta cinco ofertas. Guarda una memoria semántica con Mem0; sus embeddings usan la API de OpenCode en lugar del modelo local de Ollama que estaba previsto. Mem0 se llama sin inferencia: no extrae hechos ni usa el chat al guardar. La forma normal de listar las ofertas es el notebook `notebooks/daily_shortlist.ipynb`, de Jupyter. Para cada oferta de la shortlist, adapta el CV y la carta de presentación de la persona con el modelo de chat de OpenCode. El paquete Python está en `src/job_helper/`, y las capas y sus fronteras están en `docs/ARCHITECTURE.md`.
 
 ## Inicio rápido
 
@@ -21,6 +21,8 @@ job-helper es una ayuda personal para la búsqueda de empleo. Recoge ofertas de 
    ```bash
    cp profile.example.md profile.md
    cp criteria.example.yaml criteria.yaml
+   cp cv.example.md cv.md
+   cp cover-letter.example.md cover-letter.md
    ```
 
 4. Crea el `.env` a partir de `.env.example` y carga sus variables antes de ejecutar:
@@ -48,7 +50,7 @@ job-helper es una ayuda personal para la búsqueda de empleo. Recoge ofertas de 
 
 ## Perfil y criterios
 
-Los ficheros reales `profile.md` y `criteria.yaml` no se suben: `.gitignore` los deja fuera. El repositorio solo guarda las plantillas `profile.example.md` y `criteria.example.yaml`.
+Los ficheros reales `profile.md`, `criteria.yaml`, `cv.md` y `cover-letter.md` no se suben: `.gitignore` los deja fuera. El repositorio solo guarda las plantillas `profile.example.md`, `criteria.example.yaml`, `cv.example.md` y `cover-letter.example.md`, con datos ficticios. `cv.md` y `cover-letter.md` son los modelos de CV y de carta que el paso 5 del notebook adapta a cada oferta.
 
 `load_criteria`, en `job_helper.infrastructure.storage.criteria`, lee `criteria.yaml` y devuelve `Criteria`. La ruta por defecto es `criteria.yaml` en el directorio de trabajo. `preferences.desired_seniority` es obligatorio: `junior`, `mid` o `senior`. Un `criteria.yaml` sin ese campo no carga, y el error de `CriteriaLoadError` nombra el campo. `accepted_languages` es una clave de primer nivel. Quien ya tiene un `criteria.yaml` local añade `accepted_languages` y `preferences.desired_seniority` para que el cargador lo acepte.
 
@@ -84,14 +86,15 @@ El notebook `notebooks/daily_shortlist.ipynb` es la forma normal de listar las c
 uv run jupyter lab
 ```
 
-Abre `notebooks/daily_shortlist.ipynb` y ejecuta las celdas en orden, de arriba abajo. El notebook está dividido en cuatro pasos:
+Abre `notebooks/daily_shortlist.ipynb` y ejecuta las celdas en orden, de arriba abajo. El notebook está dividido en cinco pasos:
 
 1. **Preparar el entorno.** La celda comprueba que existen `profile.md` y `criteria.yaml` en la raíz; si falta alguno, lo nombra.
 2. **Primer login de LinkedIn**, solo si no hay sesión guardada. La celda llama a `bootstrap.first_login()`, que abre Chrome con el perfil dedicado, imprime un aviso y no termina hasta que cierres el navegador. Busca la ventana —puede estar detrás de Jupyter o en otro espacio—, ve a `linkedin.com`, inicia sesión y cierra Chrome por completo. Esa celda solo deja la cookie de sesión en el perfil: no borra la shortlist ni escribe datos.
 3. **Listar las ofertas.** Antes, abre Chrome con el script `open_chrome` (ver «Chrome y sesión de LinkedIn») y no lo cierres mientras usas el listado. La celda llama a `list_daily_shortlist`, de `job_helper.bootstrap`, que valida la configuración de la API de OpenCode, se conecta al Chrome abierto en un hilo propio —Jupyter tiene un loop de asyncio donde la API síncrona de Playwright no arranca— y corta la conexión al terminar, también si falla. La conexión no termina Chrome. Si LinkedIn pide verificación, detecta actividad inusual o cierra la sesión, Chrome queda abierto en la página de riesgo hasta que la persona lo cierra (ver «Freno de riesgo y log de ejecuciones»). Puede tardar varios minutos.
 4. **Ver el resultado.** La celda muestra las ofertas con sus seis subpuntuaciones, su total y sus señales de confianza, o un mensaje si ninguna supera el umbral.
+5. **CV y carta adaptados.** La celda usa la shortlist del paso 3, sin volver a listar las ofertas, y necesita `cv.md` y `cover-letter.md` en la raíz. Llama a `tailor_shortlist_applications`, de `job_helper.bootstrap`, que valida la configuración de la API de OpenCode y, para cada oferta, envía al modelo de chat los dos modelos y el título, la empresa y la descripción de la oferta. Escribe `data/applications/<ID de LinkedIn>/cv.md` y `cover-letter.md` e imprime sus rutas. Si la oferta pasa las comprobaciones, sustituye los ficheros de la ejecución anterior; si falla, los deja como estaban. Si falla la escritura de la carta, puede quedar un `cv.md` nuevo junto a la carta anterior. Una oferta falla sin escribir ficheros si el texto generado está vacío, si trae cifras o términos técnicos que no están en los modelos ni en la oferta (la celda los nombra), o si la carta no nombra la empresa y el puesto; el fallo de una oferta no detiene las demás. La comprobación no detecta toda invención: revisa lo generado antes de usarlo. Sin shortlist, con la shortlist vacía o sin los modelos, la celda lo dice y no llama a OpenCode.
 
-Los errores conocidos se muestran con su mensaje; los técnicos, con un texto genérico y sin trazas. La sección final «Solución de problemas» del notebook recoge la verificación de LinkedIn, la actividad inusual, la sesión cerrada, el campo obligatorio `preferences.desired_seniority` de `criteria.yaml`, los ficheros ausentes, el error técnico, `data/run-block` y los avisos de Qdrant y TensorFlow Lite.
+Los errores conocidos se muestran con su mensaje; los técnicos, con un texto genérico y sin trazas. La sección final «Solución de problemas» del notebook recoge la verificación de LinkedIn, la actividad inusual, la sesión cerrada, el campo obligatorio `preferences.desired_seniority` de `criteria.yaml`, los ficheros ausentes, los modelos `cv.md` y `cover-letter.md` ausentes, las cifras o términos señalados en el texto generado, la carta que no nombra la empresa o el puesto, el error técnico, `data/run-block` y los avisos de Qdrant y TensorFlow Lite.
 
 El notebook se guarda sin salidas, para que los títulos, las empresas y las URLs de las ofertas no entren en git. Ruff lo revisa y lo formatea; import-linter no lo analiza.
 
@@ -134,7 +137,7 @@ finally:
     session.close()
 ```
 
-`AiSettings.from_env()` lee `OPENCODE_BASE_URL`, `OPENCODE_API_KEY` y `OPENCODE_CHAT_MODEL`. Si `OPENCODE_CHAT_MODEL` no se define, vale `opencode-go/hy4-flash`.
+`AiSettings.from_env()` lee `OPENCODE_BASE_URL`, `OPENCODE_API_KEY` y `OPENCODE_CHAT_MODEL`. Si `OPENCODE_CHAT_MODEL` no se define, vale `opencode-go/hy4-flash`. `OPENCODE_BASE_URL` debe usar `https`: el paso 5 envía por ella el texto de `cv.md`, de `cover-letter.md` y de las ofertas.
 
 ## Freno de riesgo y log de ejecuciones
 
@@ -155,10 +158,11 @@ El log es `data/runs.jsonl`: una línea JSON por ejecución con las fechas en UT
 - `data/mem0_history.db`: el historial de Mem0, con los mismos textos y metadatos.
 - `data/mem0/`: la configuración de Mem0. `MEM0_DIR` la fija a esta carpeta, y no a `~/.mem0/`.
 - `data/runs.jsonl` y `data/run-block`: el log de ejecuciones y el fichero de bloqueo.
+- `data/applications/<ID de LinkedIn>/`: el CV (`cv.md`) y la carta (`cover-letter.md`) adaptados a cada oferta de la shortlist. El paso 5 los sustituye solo si la oferta pasa las comprobaciones; si falla la escritura de la carta, puede quedar un `cv.md` nuevo junto a la carta anterior.
 
-La API de OpenCode recibe el texto del perfil, el título y la descripción de cada oferta evaluada, para los embeddings. El chat no recibe ese texto al guardar, porque Mem0 se llama sin inferencia. El ID, la empresa, la URL y el total de encaje no se envían: se guardan como metadatos locales. El contacto de contratación (`hiring_contact`) no sale de la máquina: no entra en ningún texto enviado, en la memoria, en el estado, en los errores ni en los logs. La telemetría de Mem0 está desactivada en el código.
+La API de OpenCode recibe el texto del perfil, el título y la descripción de cada oferta evaluada, para los embeddings. El chat no recibe ese texto al guardar, porque Mem0 se llama sin inferencia. El ID, la empresa, la URL y el total de encaje no se envían a los embeddings: se guardan como metadatos locales. En el paso 5, el modelo de chat de OpenCode (`OPENCODE_CHAT_MODEL`) recibe `cv.md`, `cover-letter.md` y el título, la empresa y la descripción de cada oferta de la shortlist, para adaptar el CV y la carta. No recibe el perfil, el ID, la URL, la ubicación, el salario ni la puntuación. Lo generado solo se escribe en `data/applications/`. El contacto de contratación (`hiring_contact`) no sale de la máquina: no entra en ningún texto enviado, en la memoria, en el estado, en los errores ni en los logs. La telemetría de Mem0 está desactivada en el código.
 
-Plazos: cada oferta guardada lleva en sus metadatos locales `saved_at`, la fecha de guardado en UTC. Cuando la oferta cumple 30 días, queda bloqueada: su texto original y sus metadatos siguen en Qdrant y en el historial de Mem0, sin tratamiento ordinario ni acceso desde el flujo normal, solo a efectos de conservación. El bloqueo dura 5 años desde que la oferta cumple 30 días. Cumplido ese plazo, el borrado manual suprime el vector y las filas del historial de la oferta. El plazo de 5 años es una decisión de la persona como criterio general de prescripción de acciones personales; no es un dato del repositorio. El perfil en la memoria se reemplaza en cada ejecución. El estado de las ofertas, el log y el fichero de bloqueo se conservan hasta que la persona los borra a mano. No hay borrado automático.
+Plazos: cada oferta guardada lleva en sus metadatos locales `saved_at`, la fecha de guardado en UTC. Cuando la oferta cumple 30 días, queda bloqueada: su texto original y sus metadatos siguen en Qdrant y en el historial de Mem0, sin tratamiento ordinario ni acceso desde el flujo normal, solo a efectos de conservación. El bloqueo dura 5 años desde que la oferta cumple 30 días. Cumplido ese plazo, el borrado manual suprime el vector y las filas del historial de la oferta. El plazo de 5 años es una decisión de la persona como criterio general de prescripción de acciones personales; no es un dato del repositorio. El perfil en la memoria se reemplaza en cada ejecución. El estado de las ofertas, el log, el fichero de bloqueo y `data/applications/` se conservan hasta que la persona los borra a mano. Un borrador de `data/applications/` que aun así contenga datos de terceros queda bloqueado 5 años y después se suprime, según `docs/dpia.md`. No hay borrado automático.
 
 El borrado de ofertas antiguas es una llamada que hace la persona; la shortlist no borra nada. Con el mismo patrón que la shortlist:
 
@@ -188,17 +192,24 @@ rm -rf data/mem0-qdrant data/mem0_history.db data/mem0
 
 `down` detiene Qdrant y no borra datos: los datos quedan en `data/mem0-qdrant` hasta que los borras con `rm`. Para que la shortlist vuelva a puntuar las ofertas ya vistas, borra también `data/offer-state.sqlite`.
 
+Para borrar el CV y la carta de una oferta, borra su carpeta; para borrarlos todos, la carpeta entera. No quedan copias en la memoria semántica, en el estado ni en el log:
+
+```bash
+rm -rf data/applications/<ID de LinkedIn>
+rm -rf data/applications
+```
+
 Trazas de Langfuse: Langfuse v4.90.0 está activo en el Mac de la persona, con hooks y plugin de OpenCode registrados. Las trazas locales se conservan 30 días. El borrado inmediato es `setup-langfuse reset --drop-data`, y la skill pide confirmación a la persona antes de borrar.
 
 ## Aviso a equipos de contratación
 
 El detalle de una oferta de LinkedIn puede nombrar a las personas de su equipo de contratación. job-helper lee esos nombres y cargos al extraer el detalle de la oferta. Aviso conforme al artículo 14 del RGPD, publicado aquí por ser la información individual desproporcionada (art. 14.5.b RGPD):
 
-- **Responsable:** la persona que configura y ejecuta job-helper en su propio Mac. No hay organización detrás. El texto del perfil, el título y la descripción de cada oferta se envían a la API de OpenCode, que los trata por cuenta de la persona como encargada del tratamiento; el contrato de encargo está pendiente de verificar.
+- **Responsable:** la persona que configura y ejecuta job-helper en su propio Mac. No hay organización detrás. El texto del perfil, el título y la descripción de cada oferta se envían a la API de OpenCode para los embeddings, y el título, la empresa y la descripción de cada oferta de la shortlist, a su modelo de chat para adaptar el CV y la carta. OpenCode los trata por cuenta de la persona como encargada del tratamiento; el contrato de encargo está pendiente de verificar.
 - **Finalidad:** saber quién contrata antes de decidir si la persona busca o contacta ese perfil, en su propia búsqueda de empleo.
 - **Datos tratados:** nombre y cargo tal como aparecen en la sección pública «Conoce al equipo de contratación» de la oferta. La fuente es la oferta pública de LinkedIn; los datos no se obtienen del interesado.
 - **Base jurídica:** interés legítimo de la persona usuaria (art. 6.1.f RGPD), con el test de tres partes documentado en `docs/dpia.md`.
-- **Conservación:** el contacto de contratación solo vive en memoria durante la ejecución. No se escribe en disco, no sale de la máquina y no entra en la memoria semántica ni en el estado. El título y la descripción de la oferta, que pueden mencionar al equipo, sí se envían a la API de OpenCode; el ID, la empresa, la URL y el total se guardan como metadatos locales. Todo ello se guarda en Qdrant y en el historial local: a los 30 días se bloquea y, 5 años después, se suprime con el borrado manual según «Datos locales y borrado».
+- **Conservación:** el contacto de contratación solo vive en memoria durante la ejecución. No se escribe en disco, no sale de la máquina y no entra en la memoria semántica ni en el estado. El título y la descripción de la oferta, que pueden mencionar al equipo, sí se envían a la API de OpenCode, para los embeddings y, si la oferta entra en la shortlist, al modelo de chat para adaptar el CV y la carta; el ID, la empresa, la URL y el total se guardan como metadatos locales. Lo enviado a los embeddings se guarda en Qdrant y en el historial local: a los 30 días se bloquea y, 5 años después, se suprime con el borrado manual según «Datos locales y borrado». Las instrucciones al modelo de chat piden no reproducir en el CV ni en la carta los nombres de personas de contacto ni de otros terceros que aparezcan en la oferta. El CV y la carta generados se guardan en `data/applications/` hasta que la persona los borra a mano; si uno contiene aun así datos de terceros, queda bloqueado 5 años y después se suprime, según `docs/dpia.md`.
 - **Derechos:** acceso, rectificación, supresión, limitación, portabilidad y oposición. Se ejercen hablando directamente con la persona responsable del proyecto, que atiende la petición sin tratamiento adicional.
 - **Más información:** `docs/dpia.md` y `docs/CONSTITUTION.md`, sección «Datos personales».
 

@@ -90,4 +90,5 @@ def _score(offer: JobOffer, terms: ProfileTerms, criteria: Criteria) -> ScoredOf
         fit=score_offer(offer, terms, criteria),
         salary=offer.salary,
         posted_ago=offer.posted_ago,
+        description=offer.description,
     )

@@ -756,3 +756,25 @@ def test_la_shortlist_lleva_salario_y_antiguedad(
     assert first.posted_ago == "hace 2 días"
     assert second.salary is None
     assert second.posted_ago is None
+
+
+def test_shortlist_conserva_la_descripcion(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    totals = {"1": 80, "2": 95, "3": 75}
+    _fixed_scores(monkeypatch, totals)
+    offers = (
+        _offer("1", description="Backend con Python y PostgreSQL."),
+        _offer("2", description=None),
+        _offer("3"),
+    )
+    harness = Harness(offers=FakeOfferSource(offers, events=[]))
+
+    shortlist = harness.execute()
+
+    assert [entry.linkedin_id for entry in shortlist.offers] == ["2", "1", "3"]
+    assert [entry.fit.total for entry in shortlist.offers] == [95, 80, 75]
+    by_id = {entry.linkedin_id: entry for entry in shortlist.offers}
+    assert by_id["1"].description == "Backend con Python y PostgreSQL."
+    assert by_id["2"].description is None
+    assert by_id["3"].description == "Descripción ficticia 3."
