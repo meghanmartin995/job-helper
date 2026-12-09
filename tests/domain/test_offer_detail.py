@@ -515,3 +515,28 @@ def test_empty_detail_defaults_for_signals_and_size() -> None:
 
     assert detail.company_trust_signals == ()
     assert detail.company_size is None
+
+
+def test_salary_and_age_ignore_the_other_offers_list() -> None:
+    html = (
+        "<main><h1>Backend Developer</h1>"
+        "<div>Madrid · hace 3 semanas · 56 personas han hecho clic</div>"
+        "<h2>Acerca del empleo</h2><p>Python y Django.</p>"
+        "<h2>Más empleos</h2>"
+        "<ul><li>Python Developer</li><li>40K €/yr - 60K €/yr</li>"
+        "<li>Publicado hace 4 días</li></ul></main>"
+    )
+    detail = extract_offer_detail(html)
+    assert detail.salary is None
+    assert detail.posted_ago == "hace 3 semanas"
+
+
+def test_salary_before_the_other_offers_list_is_kept() -> None:
+    html = (
+        "<main><h1>Back End Engineer</h1><div>hace 2 semanas</div>"
+        "<h2>Acerca del empleo</h2><p>€55,000 - €85,000 a year</p>"
+        "<h2>Más empleos</h2><ul><li>40K €/yr - 120K €/yr</li></ul></main>"
+    )
+    detail = extract_offer_detail(html)
+    assert detail.salary is not None
+    assert detail.salary.label() == "55.000–85.000 €/año"
