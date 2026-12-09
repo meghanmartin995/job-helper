@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import pytest
 
+from job_helper.domain.job_offer import AnnualSalary
 from job_helper.domain.offer_detail import OfferDetail, extract_offer_detail
 
 # Escenario 3: detalle completo → descripción y contacto rellenos
@@ -515,3 +516,73 @@ def test_empty_detail_defaults_for_signals_and_size() -> None:
 
     assert detail.company_trust_signals == ()
     assert detail.company_size is None
+
+
+# Lista de otras ofertas: el salario y la antigüedad salen solo de la oferta.
+
+
+def test_salary_and_age_ignore_the_other_offers_list() -> None:
+    html = (
+        "<main><h1>Desarrolladora backend</h1>"
+        "<p>Madrid, España · hace 2 días · 12 solicitudes</p>"
+        "<h2>Descripción</h2><p>Diseñar APIs en Python.</p>"
+        "<h2>Acerca de la empresa</h2><p>11-50 empleados</p>"
+        "<h2>Más empleos</h2>"
+        "<p>Analista de datos · Otra Empresa · 45.000 € - 55.000 €/año</p>"
+        "<p>hace 3 semanas</p>"
+        "</main>"
+    )
+    detail = extract_offer_detail(html)
+
+    # Escenario 1: el salario de otra oferta no cuenta.
+    assert detail.salary is None
+    # Escenario 2: la antigüedad es la de la propia oferta.
+    assert detail.posted_ago == "hace 2 días"
+    # RNF-01: el tamaño de empresa se sigue leyendo como antes.
+    assert detail.company_size == (11, 50)
+
+
+def test_salary_before_the_other_offers_list_is_kept() -> None:
+    html = (
+        "<main><h1>Ingeniero de datos</h1>"
+        "<p>40.000 € - 48.000 €/año</p>"
+        "<h2>Descripción</h2><p>Pipelines en Python.</p>"
+        "<h2>Más empleos</h2>"
+        "<p>Otra oferta · 60.000 € - 70.000 €/año</p>"
+        "</main>"
+    )
+    detail = extract_offer_detail(html)
+
+    assert detail.salary == AnnualSalary(minimum=40000, maximum=48000)
+
+
+@pytest.mark.parametrize(
+    "heading",
+    ["More jobs", "Similar jobs", "Empleos similares", "MAS EMPLEOS", "más Empleos"],
+)
+def test_other_offers_heading_in_english_is_recognised(heading: str) -> None:
+    html = (
+        "<main><h1>Backend developer</h1>"
+        "<p>Remoto · 2 days ago</p>"
+        f"<h2>{heading}</h2>"
+        "<p>Otra oferta · 45.000 € - 55.000 €/año · hace 1 semana</p>"
+        "</main>"
+    )
+    detail = extract_offer_detail(html)
+
+    assert detail.salary is None
+    assert detail.posted_ago == "hace 2 días"
+
+
+def test_other_offers_text_outside_heading_does_not_cut() -> None:
+    html = (
+        "<main><h1>Analista</h1>"
+        "<p>Más empleos</p>"
+        "<p>hace 2 días</p>"
+        "<p>40.000 € - 48.000 €/año</p>"
+        "</main>"
+    )
+    detail = extract_offer_detail(html)
+
+    assert detail.salary == AnnualSalary(minimum=40000, maximum=48000)
+    assert detail.posted_ago == "hace 2 días"

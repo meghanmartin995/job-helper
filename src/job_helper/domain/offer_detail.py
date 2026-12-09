@@ -25,6 +25,10 @@ from job_helper.domain.text_match import contains_term, normalize
 
 _DESCRIPTION_HEADING: Final = normalize("Descripción")
 _HIRING_TEAM_HEADING: Final = normalize("Conoce al equipo de contratación")
+_OTHER_JOBS_HEADINGS: Final = frozenset(
+    normalize(heading)
+    for heading in ("Más empleos", "Empleos similares", "More jobs", "Similar jobs")
+)
 
 _WHITESPACE_RE: Final = re.compile(r"\s+")
 
@@ -140,8 +144,11 @@ def extract_offer_detail(html: str) -> OfferDetail:
     encabezado de sección; el contacto, el texto visible entre el encabezado
     «Conoce al equipo de contratación» y el siguiente. Encabezado y textos se
     comparan normalizados (`normalize`). Sin encabezado, o sin texto visible
-    antes del siguiente encabezado, el campo sale `None`. Solo biblioteca
-    estándar y `job_helper.domain`.
+    antes del siguiente encabezado, el campo sale `None`. El salario y la
+    antigüedad se leen solo del texto de la propia oferta: no cuenta la lista
+    de otras ofertas que empieza en el encabezado «Más empleos», «Empleos
+    similares», «More jobs» o «Similar jobs». Solo biblioteca estándar y
+    `job_helper.domain`.
     """
     builder = _TreeBuilder()
     builder.feed(html or "")
@@ -149,6 +156,7 @@ def extract_offer_detail(html: str) -> OfferDetail:
 
     units = _collect_units(builder.root)
     outside = _outside_text(units)
+    own = _outside_text(_own_offer_units(units))
     description = _section_text(units, _DESCRIPTION_HEADING)
     signals, size = _trust_signals_and_size(outside)
     return OfferDetail(
@@ -156,9 +164,21 @@ def extract_offer_detail(html: str) -> OfferDetail:
         hiring_contact=_section_text(units, _HIRING_TEAM_HEADING),
         company_trust_signals=signals,
         company_size=size,
-        salary=extract_salary(outside) or extract_salary(description),
-        posted_ago=extract_posted_ago(outside),
+        salary=extract_salary(own) or extract_salary(description),
+        posted_ago=extract_posted_ago(own),
     )
+
+
+def _own_offer_units(units: list[_Unit]) -> list[_Unit]:
+    """Unidades anteriores al primer encabezado de la lista de otras ofertas.
+
+    Esa lista trae el salario y la antigüedad de otras ofertas. Sin ese
+    encabezado, devuelve todas las unidades.
+    """
+    for index, unit in enumerate(units):
+        if unit.is_heading and normalize(unit.text) in _OTHER_JOBS_HEADINGS:
+            return units[:index]
+    return units
 
 
 @dataclass
