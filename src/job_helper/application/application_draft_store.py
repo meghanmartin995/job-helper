@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, runtime_checkable
+
+from job_helper.domain.application_document import ApplicationDocument
 
 
 class ApplicationDraftStoreError(Exception):
@@ -21,18 +22,16 @@ class ApplicationDraftStoreError(Exception):
             self.__cause__ = cause
 
 
-@dataclass(frozen=True, slots=True)
-class SavedApplication:
-    """Rutas de los dos ficheros escritos de una candidatura."""
-
-    cv_path: Path
-    cover_letter_path: Path
-
-
 @runtime_checkable
 class ApplicationDraftStore(Protocol):
-    """Guarda el CV y la carta de una oferta y sustituye los que hubiera."""
+    """Guarda un documento de la candidatura de una oferta y dice cuáles existen.
+
+    `save` escribe solo el documento pedido, sustituye el que hubiera y
+    devuelve su ruta. `find_drafts` devuelve los documentos ya escritos.
+    """
 
     def save(
-        self, *, linkedin_id: str, cv: str, cover_letter: str
-    ) -> SavedApplication: ...
+        self, *, linkedin_id: str, document: ApplicationDocument, text: str
+    ) -> Path: ...
+
+    def find_drafts(self, linkedin_id: str) -> frozenset[ApplicationDocument]: ...

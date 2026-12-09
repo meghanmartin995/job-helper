@@ -1,4 +1,4 @@
-"""Pruebas del notebook `notebooks/daily_shortlist.ipynb` (issue #28, TASK-05).
+"""Pruebas del notebook `notebooks/daily_shortlist.ipynb`.
 
 El notebook se prueba de dos formas: su JSON y sus imports se leen como texto y
 con `ast`, y sus celdas de código se ejecutan con un `job_helper.bootstrap`
@@ -11,6 +11,7 @@ from __future__ import annotations
 import ast
 import importlib
 import json
+import os
 import sys
 import types
 from pathlib import Path
@@ -20,11 +21,17 @@ import pytest
 
 import job_helper
 from job_helper.application.browser_session import BrowserSessionError
+from job_helper.application.list_saved_offers import (
+    SavedOfferEntry,
+    SavedOffersOverview,
+)
+from job_helper.application.mark_saved_offers import MarkedOffers
 from job_helper.application.tailor_applications import (
     TailoredApplication,
     TailoringFailure,
     TailoringReport,
 )
+from job_helper.domain.application_document import ApplicationDocument
 from job_helper.domain.fit_score import FitScore
 from job_helper.domain.job_offer import AnnualSalary
 from job_helper.domain.modality import Modality
@@ -84,6 +91,15 @@ def _offer(position: int, total: int) -> ScoredOffer:
     )
 
 
+SAVED_OFFER_ENTRIES = (
+    "list_saved_offers",
+    "mark_offers_seen",
+    "mark_offers_discarded",
+    "tailor_saved_cvs",
+    "tailor_saved_cover_letters",
+)
+
+
 class FakeBootstrap:
     """Doble de `job_helper.bootstrap`: registra llamadas y lanza errores."""
 
@@ -93,9 +109,18 @@ class FakeBootstrap:
         self.error: BaseException | None = None
         self.first_login_calls: list[object] = []
         self.first_login_error: BaseException | None = None
-        self.tailor_calls: list[dict[str, Any]] = []
-        self.tailor_result: TailoringReport = TailoringReport(results=())
-        self.tailor_error: BaseException | None = None
+        self.entry_calls: dict[str, list[dict[str, Any]]] = {
+            name: [] for name in SAVED_OFFER_ENTRIES
+        }
+        self.entry_results: dict[str, Any] = {
+            "list_saved_offers": SavedOffersOverview(new=(), seen=(), discarded=()),
+            "mark_offers_seen": MarkedOffers(marked=(), unknown=()),
+            "mark_offers_discarded": MarkedOffers(marked=(), unknown=()),
+            "tailor_saved_cvs": TailoringReport(results=()),
+            "tailor_saved_cover_letters": TailoringReport(results=()),
+        }
+        self.entry_errors: dict[str, BaseException] = {}
+        self._call_order: list[str] = []
 
     def list_daily_shortlist(self, **kwargs: Any) -> Shortlist:
         self.calls.append(kwargs)
@@ -108,17 +133,27 @@ class FakeBootstrap:
         if self.first_login_error is not None:
             raise self.first_login_error
 
-    def tailor_shortlist_applications(self, **kwargs: Any) -> TailoringReport:
-        self.tailor_calls.append(kwargs)
-        if self.tailor_error is not None:
-            raise self.tailor_error
-        return self.tailor_result
+    def _entry(self, name: str) -> Any:
+        def call(**kwargs: Any) -> Any:
+            self.entry_calls[name].append(kwargs)
+            if name not in self._call_order:
+                self._call_order.append(name)
+            if name in self.entry_errors:
+                raise self.entry_errors[name]
+            return self.entry_results[name]
+
+        return call
+
+    def called_entries(self) -> list[str]:
+        """Entradas de ofertas guardadas llamadas, en el orden de la primera llamada."""
+        return list(self._call_order)
 
     def as_module(self) -> types.ModuleType:
         module = types.ModuleType("job_helper.bootstrap")
-        module.tailor_shortlist_applications = self.tailor_shortlist_applications  # type: ignore[attr-defined]
         module.list_daily_shortlist = self.list_daily_shortlist  # type: ignore[attr-defined]
         module.first_login = self.first_login  # type: ignore[attr-defined]
+        for name in SAVED_OFFER_ENTRIES:
+            setattr(module, name, self._entry(name))
         module.DailyShortlistError = real_bootstrap.DailyShortlistError  # type: ignore[attr-defined]
         return module
 
@@ -279,8 +314,6 @@ def test_llamada_unica_con_environ_y_rutas_del_proyecto(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """RF-04: una sola llamada, con `os.environ` y las rutas de la raíz del proyecto."""
-    import os
-
     _validate_and_run(capsys=capsys)
 
     assert len(fake_bootstrap.calls) == 1
@@ -351,32 +384,43 @@ def test_notebook_no_importa_capas_internas() -> None:
 
 
 def test_notebook_tiene_las_celdas_previstas() -> None:
-    """Escenario 19: preparación, login, ejecución, resultados, paso 5 y problemas."""
+    """Escenario 22: pasos 5 a 8 tras los resultados y antes de los problemas."""
     cells = _load_notebook()["cells"]
+    notebook_text = NOTEBOOK.read_text(encoding="utf-8")
 
     assert [cell["cell_type"] for cell in cells] == [
         "markdown",
-        "markdown",
-        "code",
-        "markdown",
-        "code",
-        "markdown",
-        "code",
-        "markdown",
-        "code",
-        "markdown",
-        "code",
+        *(["markdown", "code"] * 8),
         "markdown",
     ]
-    assert "list_daily_shortlist(" in _source(cells[6])
     assert _source(cells[6]).count("list_daily_shortlist(") == 1
     assert _source(cells[4]).count("bootstrap.first_login()") == 1
     assert "for position, offer in enumerate(shortlist.offers" in _source(cells[8])
-    assert _source(cells[9]).startswith("## Paso 5")
-    assert _source(cells[10]).count("bootstrap.tailor_shortlist_applications(") == 1
-    assert "list_daily_shortlist" not in _source(cells[10])
-    assert _source(cells[11]).startswith("## Solución de problemas")
-    assert "5." in _source(cells[0])
+
+    assert "tailor_shortlist_applications" not in notebook_text
+    assert "CV y carta adaptados" not in notebook_text
+
+    steps = {
+        9: ("## Paso 5 · Ofertas guardadas", 10, "bootstrap.list_saved_offers("),
+        11: ("## Paso 6 · Marcar vistas o descartadas", 12, "bootstrap.mark_offers_"),
+        13: ("## Paso 7 · CV adaptado", 14, "bootstrap.tailor_saved_cvs("),
+        15: ("## Paso 8 · Carta adaptada", 16, "bootstrap.tailor_saved_cover_letters("),
+    }
+    for markdown_index, (title, code_index, call) in steps.items():
+        assert _source(cells[markdown_index]).startswith(title)
+        code = _source(cells[code_index])
+        assert call in code
+        assert "shortlist" not in code
+        assert "if not READY:" in code
+    assert _source(cells[12]).count("bootstrap.mark_offers_seen(") == 1
+    assert _source(cells[12]).count("bootstrap.mark_offers_discarded(") == 1
+    assert "SEEN_IDS: list[str] = []" in _source(cells[12])
+    assert "DISCARDED_IDS: list[str] = []" in _source(cells[12])
+    assert "CV_IDS: list[str] = []" in _source(cells[14])
+    assert "COVER_LETTER_IDS: list[str] = []" in _source(cells[16])
+    assert _source(cells[17]).startswith("## Solución de problemas")
+    for step in ("5.", "6.", "7.", "8."):
+        assert step in _source(cells[0])
 
 
 def test_notebook_documenta_los_pasos_del_login_y_los_errores() -> None:
@@ -454,7 +498,13 @@ def test_muestra_salario_ofrecido_y_antiguedad(
     assert out.count("Publicada:") == 1
 
 
-TAILOR_CELL = 4
+SAVED_OFFERS_CELL = 4
+MARK_CELL = 5
+CV_CELL = 6
+COVER_LETTER_CELL = 7
+NOT_READY = (
+    "Ejecuta antes la celda del paso 1 hasta que diga «Ficheros locales listos»."
+)
 
 
 @pytest.fixture
@@ -465,130 +515,404 @@ def tailor_project(project: Path) -> Path:
     return project
 
 
-def _run_tailor_cell(
-    shortlist: Shortlist | None,
+def _run_step(
+    index: int,
     *,
     capsys: pytest.CaptureFixture[str],
+    lists: dict[str, list[str]] | None = None,
 ) -> tuple[dict[str, Any], str]:
-    """Prepara el entorno, fija `shortlist` y ejecuta solo la celda del paso 5."""
+    """Ejecuta la celda del paso 1 y luego la indicada, sin la shortlist.
+
+    `lists` sustituye el valor inicial de las listas de IDs de la celda, como
+    haría la persona al escribirlos. El espacio de nombres no tiene `shortlist`:
+    si la celda la usara, fallaría con `NameError`.
+    """
     namespace, _ = _run_cells(0, capsys=capsys)
-    namespace["shortlist"] = shortlist
-    return _run_cells(TAILOR_CELL, capsys=capsys, namespace=namespace)
+    assert "shortlist" not in namespace
+    source = _source(_code_cells()[index])
+    for name, values in (lists or {}).items():
+        empty = f"{name}: list[str] = []"
+        assert source.count(empty) == 1, empty
+        source = source.replace(empty, f"{name}: list[str] = {values!r}")
+    capsys.readouterr()
+    exec(compile(source, f"celda-{index}", "exec"), namespace)
+    return namespace, capsys.readouterr().out
 
 
-def test_celda_de_candidaturas_imprime_rutas_y_fallos(
-    tailor_project: Path,
-    fake_bootstrap: FakeBootstrap,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """Escenario 16: rutas relativas de la generada y mensaje de la fallida."""
-    import os
+def _entry(
+    linkedin_id: str, *, has_cv: bool, has_cover_letter: bool
+) -> SavedOfferEntry:
+    number = linkedin_id.removeprefix("id-")
+    return SavedOfferEntry(
+        linkedin_id=linkedin_id,
+        title=f"Oferta {number}",
+        company=f"Empresa {number}",
+        has_cv=has_cv,
+        has_cover_letter=has_cover_letter,
+    )
 
-    shortlist = Shortlist(offers=(_offer(1, 90), _offer(2, 80)))
-    folder = tailor_project / "data" / "applications" / "id-1"
-    fake_bootstrap.tailor_result = TailoringReport(
+
+def _report(project: Path, document: ApplicationDocument) -> TailoringReport:
+    """Informe con una oferta generada, otra fallida y un ID no guardado."""
+    name = "cv.md" if document is ApplicationDocument.CV else "cover-letter.md"
+    return TailoringReport(
         results=(
             TailoredApplication(
                 linkedin_id="id-1",
                 title="Oferta 1",
                 company="Empresa 1",
-                cv_path=folder / "cv.md",
-                cover_letter_path=folder / "cover-letter.md",
+                document=document,
+                path=project / "data" / "applications" / "id-1" / name,
             ),
             TailoringFailure(
                 linkedin_id="id-2",
                 title="Oferta 2",
                 company="Empresa 2",
-                message="La carta generada no nombra la empresa o el puesto.",
+                message="El texto generado trae cifras o términos no respaldados.",
                 unsupported=("Kubernetes", "12"),
             ),
-        )
+        ),
+        unknown_ids=("id-9",),
     )
 
-    namespace, out = _run_tailor_cell(shortlist, capsys=capsys)
 
-    assert len(fake_bootstrap.tailor_calls) == 1
-    call = fake_bootstrap.tailor_calls[0]
-    assert call["shortlist"] is shortlist
-    assert call["environ"] is os.environ
-    assert call["cv_path"] == tailor_project / "cv.md"
-    assert call["cover_letter_path"] == tailor_project / "cover-letter.md"
-    assert call["applications_dir"] == tailor_project / "data" / "applications"
+def test_celda_de_ofertas_guardadas(
+    project: Path,
+    fake_bootstrap: FakeBootstrap,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Escenario 18: tres grupos con ID, título, empresa, CV y carta; aviso si vacío."""
+    fake_bootstrap.entry_results["list_saved_offers"] = SavedOffersOverview(
+        new=(
+            _entry("id-1", has_cv=True, has_cover_letter=False),
+            _entry("id-2", has_cv=False, has_cover_letter=False),
+        ),
+        seen=(_entry("id-3", has_cv=True, has_cover_letter=True),),
+        discarded=(),
+    )
+
+    _, out = _run_step(SAVED_OFFERS_CELL, capsys=capsys)
+
+    assert fake_bootstrap.called_entries() == ["list_saved_offers"]
+    assert fake_bootstrap.entry_calls["list_saved_offers"] == [
+        {"environ": os.environ, "data_dir": project / "data"}
+    ]
+    assert fake_bootstrap.entry_calls["list_saved_offers"][0]["environ"] is os.environ
     assert fake_bootstrap.calls == []
 
-    assert "Oferta 1 — Empresa 1" in out
-    assert os.path.join("data", "applications", "id-1", "cv.md") in out
-    assert os.path.join("data", "applications", "id-1", "cover-letter.md") in out
+    lines = [line.strip() for line in out.splitlines() if line.strip()]
+    assert lines == [
+        "Nuevas:",
+        "id-1 · Oferta 1 — Empresa 1 · CV: sí · Carta: no",
+        "id-2 · Oferta 2 — Empresa 2 · CV: no · Carta: no",
+        "Vistas:",
+        "id-3 · Oferta 3 — Empresa 3 · CV: sí · Carta: sí",
+        "Descartadas:",
+        "No hay ofertas en este grupo.",
+    ]
+    assert "Traceback" not in out
+
+
+def test_celda_de_ofertas_guardadas_sin_preparar_no_llama(
+    project: Path,
+    fake_bootstrap: FakeBootstrap,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """RF-12: sin `READY`, las cuatro celdas nuevas lo dicen y no llaman a nada."""
+    (project / "profile.md").unlink()
+
+    for index in (SAVED_OFFERS_CELL, MARK_CELL, CV_CELL, COVER_LETTER_CELL):
+        _, out = _run_step(index, capsys=capsys)
+        assert out.strip() == NOT_READY
+
+    assert fake_bootstrap.called_entries() == []
+
+
+def test_celda_de_marcar(
+    project: Path,
+    fake_bootstrap: FakeBootstrap,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Escenario 19 y CB-05: llama con los IDs limpios e informa del no guardado."""
+    fake_bootstrap.entry_results["mark_offers_seen"] = MarkedOffers(
+        marked=("id-1",), unknown=("id-9",)
+    )
+    fake_bootstrap.entry_results["mark_offers_discarded"] = MarkedOffers(
+        marked=("id-2",), unknown=()
+    )
+
+    _, out = _run_step(
+        MARK_CELL,
+        capsys=capsys,
+        lists={
+            "SEEN_IDS": [" id-1 ", "", "   ", "id-9"],
+            "DISCARDED_IDS": ["id-2\n"],
+        },
+    )
+
+    assert fake_bootstrap.called_entries() == [
+        "mark_offers_seen",
+        "mark_offers_discarded",
+    ]
+    assert fake_bootstrap.entry_calls["mark_offers_seen"] == [
+        {
+            "linkedin_ids": ["id-1", "id-9"],
+            "environ": os.environ,
+            "data_dir": project / "data",
+        }
+    ]
+    assert fake_bootstrap.entry_calls["mark_offers_discarded"] == [
+        {
+            "linkedin_ids": ["id-2"],
+            "environ": os.environ,
+            "data_dir": project / "data",
+        }
+    ]
+    assert "Marcadas como vistas: id-1" in out
+    assert "No son ofertas guardadas: id-9" in out
+    assert "Marcadas como descartadas: id-2" in out
+    assert out.count("No son ofertas guardadas") == 1
+    assert "Traceback" not in out
+
+
+def test_celda_de_marcar_con_una_sola_lista(
+    project: Path,
+    fake_bootstrap: FakeBootstrap,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Con solo descartadas, no llama a `mark_offers_seen`."""
+    fake_bootstrap.entry_results["mark_offers_discarded"] = MarkedOffers(
+        marked=("id-2",), unknown=()
+    )
+
+    _, out = _run_step(MARK_CELL, capsys=capsys, lists={"DISCARDED_IDS": ["id-2"]})
+
+    assert fake_bootstrap.called_entries() == ["mark_offers_discarded"]
+    assert out.strip() == "Marcadas como descartadas: id-2"
+
+
+@pytest.mark.parametrize(
+    "lists",
+    [
+        {},
+        {"SEEN_IDS": ["", "  "], "DISCARDED_IDS": ["\t"]},
+    ],
+    ids=["vacias", "solo_espacios"],
+)
+def test_celda_de_marcar_sin_ids_no_llama(
+    project: Path,
+    fake_bootstrap: FakeBootstrap,
+    capsys: pytest.CaptureFixture[str],
+    lists: dict[str, list[str]],
+) -> None:
+    """Escenario 19 y CB-05: sin IDs útiles lo dice y no llama a nada."""
+    _, out = _run_step(MARK_CELL, capsys=capsys, lists=lists)
+
+    assert out.strip() == (
+        "No hay IDs que marcar: escribe alguno en SEEN_IDS o en DISCARDED_IDS."
+    )
+    assert fake_bootstrap.called_entries() == []
+
+
+def test_celda_del_cv(
+    tailor_project: Path,
+    fake_bootstrap: FakeBootstrap,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Escenario 20 y CB-05: solo su entrada, ruta relativa, fallo y no guardado."""
+    fake_bootstrap.entry_results["tailor_saved_cvs"] = _report(
+        tailor_project, ApplicationDocument.CV
+    )
+
+    _, out = _run_step(
+        CV_CELL, capsys=capsys, lists={"CV_IDS": [" id-1", "", "id-2 ", "id-9"]}
+    )
+
+    assert fake_bootstrap.called_entries() == ["tailor_saved_cvs"]
+    assert fake_bootstrap.entry_calls["tailor_saved_cvs"] == [
+        {
+            "linkedin_ids": ["id-1", "id-2", "id-9"],
+            "environ": os.environ,
+            "data_dir": tailor_project / "data",
+            "cv_path": tailor_project / "cv.md",
+        }
+    ]
+    assert fake_bootstrap.calls == []
+    assert "1. Oferta 1 — Empresa 1" in out
+    assert f"CV: {os.path.join('data', 'applications', 'id-1', 'cv.md')}" in out
     assert str(tailor_project) not in out
-    assert "Oferta 2 — Empresa 2" in out
-    assert "La carta generada no nombra la empresa o el puesto." in out
-    assert "Kubernetes, 12" in out
-    assert out.index("Oferta 1 ") < out.index("Oferta 2 ")
-    assert namespace["shortlist"] is shortlist
-    assert shortlist == Shortlist(offers=(_offer(1, 90), _offer(2, 80)))
+    assert "2. Oferta 2 — Empresa 2" in out
+    assert "No generado: El texto generado trae cifras o términos" in out
+    assert "Señalado: Kubernetes, 12" in out
+    assert "No son ofertas guardadas: id-9" in out
+    assert out.index("Oferta 1 ") < out.index("Oferta 2 ") < out.index("id-9")
+    assert "cover-letter.md" not in out
+    assert "Traceback" not in out
+
+
+def test_celda_de_la_carta(
+    tailor_project: Path,
+    fake_bootstrap: FakeBootstrap,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Escenario 20 y CB-05: tras el CV, la carta llama solo a su entrada."""
+    fake_bootstrap.entry_results["tailor_saved_cover_letters"] = _report(
+        tailor_project, ApplicationDocument.COVER_LETTER
+    )
+
+    _run_step(CV_CELL, capsys=capsys, lists={"CV_IDS": ["id-1"]})
+    assert fake_bootstrap.called_entries() == ["tailor_saved_cvs"]
+    _, out = _run_step(
+        COVER_LETTER_CELL,
+        capsys=capsys,
+        lists={"COVER_LETTER_IDS": ["id-1 ", " ", "id-2", "id-9"]},
+    )
+
+    assert fake_bootstrap.called_entries() == [
+        "tailor_saved_cvs",
+        "tailor_saved_cover_letters",
+    ]
+    assert len(fake_bootstrap.entry_calls["tailor_saved_cvs"]) == 1
+    assert fake_bootstrap.entry_calls["tailor_saved_cover_letters"] == [
+        {
+            "linkedin_ids": ["id-1", "id-2", "id-9"],
+            "environ": os.environ,
+            "data_dir": tailor_project / "data",
+            "cv_path": tailor_project / "cv.md",
+            "cover_letter_path": tailor_project / "cover-letter.md",
+        }
+    ]
+    expected_path = os.path.join("data", "applications", "id-1", "cover-letter.md")
+    assert f"Carta: {expected_path}" in out
+    assert str(tailor_project) not in out
+    assert "No generado: El texto generado trae cifras o términos" in out
+    assert "Señalado: Kubernetes, 12" in out
+    assert "No son ofertas guardadas: id-9" in out
     assert "Traceback" not in out
 
 
 @pytest.mark.parametrize(
-    ("case", "expected"),
+    ("index", "name", "expected"),
     [
-        ("sin_shortlist", "No hay shortlist"),
-        ("vacia", "no tiene ofertas"),
-        ("sin_cv", "cv.md"),
-        ("sin_carta", "cover-letter.md"),
+        (CV_CELL, "CV_IDS", "No hay IDs: escribe alguno en CV_IDS."),
+        (
+            COVER_LETTER_CELL,
+            "COVER_LETTER_IDS",
+            "No hay IDs: escribe alguno en COVER_LETTER_IDS.",
+        ),
     ],
 )
-def test_celda_de_candidaturas_sin_shortlist_o_sin_modelos(
+@pytest.mark.parametrize("values", [[], ["", "   "]], ids=["vacia", "solo_espacios"])
+def test_celdas_de_generar_sin_ids_no_llaman(
     tailor_project: Path,
     fake_bootstrap: FakeBootstrap,
     capsys: pytest.CaptureFixture[str],
-    case: str,
+    index: int,
+    name: str,
+    expected: str,
+    values: list[str],
+) -> None:
+    """Escenario 20 y CB-05: con la lista vacía o en blanco lo dicen y no llaman."""
+    _, out = _run_step(index, capsys=capsys, lists={name: values})
+
+    assert out.strip() == expected
+    assert fake_bootstrap.called_entries() == []
+
+
+@pytest.mark.parametrize(
+    ("index", "name", "missing", "expected"),
+    [
+        (CV_CELL, "CV_IDS", "cv.md", "cv.md"),
+        (COVER_LETTER_CELL, "COVER_LETTER_IDS", "cv.md", "cv.md"),
+        (COVER_LETTER_CELL, "COVER_LETTER_IDS", "cover-letter.md", "cover-letter.md"),
+    ],
+)
+def test_celdas_de_generar_sin_modelos_no_llaman(
+    tailor_project: Path,
+    fake_bootstrap: FakeBootstrap,
+    capsys: pytest.CaptureFixture[str],
+    index: int,
+    name: str,
+    missing: str,
     expected: str,
 ) -> None:
-    """Escenario 17: avisa y no llama a `tailor_shortlist_applications`."""
-    shortlist: Shortlist | None = Shortlist(offers=(_offer(1, 90),))
-    if case == "sin_shortlist":
-        shortlist = None
-    elif case == "vacia":
-        shortlist = Shortlist(offers=())
-    elif case == "sin_cv":
-        (tailor_project / "cv.md").unlink()
-    else:
-        (tailor_project / "cover-letter.md").unlink()
+    """CB-07: si falta un modelo, la celda lo nombra y no genera nada."""
+    (tailor_project / missing).unlink()
 
-    namespace, out = _run_tailor_cell(shortlist, capsys=capsys)
+    _, out = _run_step(index, capsys=capsys, lists={name: ["id-1"]})
 
+    assert out.strip().startswith("Falta en la raíz del proyecto:")
     assert expected in out
-    assert out.strip()
-    assert fake_bootstrap.tailor_calls == []
-    assert fake_bootstrap.calls == []
-    assert namespace["shortlist"] is shortlist
-    assert "Traceback" not in out
+    assert fake_bootstrap.called_entries() == []
 
 
-def test_celda_de_candidaturas_muestra_errores_sin_traza(
+NEW_CELLS = (
+    (
+        SAVED_OFFERS_CELL,
+        "list_saved_offers",
+        {},
+        "No se pudieron listar las ofertas guardadas por un error técnico. "
+        "Revisa la configuración local y vuelve a intentarlo.",
+    ),
+    (
+        MARK_CELL,
+        "mark_offers_seen",
+        {"SEEN_IDS": ["id-1"]},
+        "No se pudieron marcar las ofertas por un error técnico. "
+        "Revisa la configuración local y vuelve a intentarlo.",
+    ),
+    (
+        MARK_CELL,
+        "mark_offers_discarded",
+        {"DISCARDED_IDS": ["id-1"]},
+        "No se pudieron marcar las ofertas por un error técnico. "
+        "Revisa la configuración local y vuelve a intentarlo.",
+    ),
+    (
+        CV_CELL,
+        "tailor_saved_cvs",
+        {"CV_IDS": ["id-1"]},
+        "No se pudo adaptar el CV por un error técnico. "
+        "Revisa la configuración local y vuelve a intentarlo.",
+    ),
+    (
+        COVER_LETTER_CELL,
+        "tailor_saved_cover_letters",
+        {"COVER_LETTER_IDS": ["id-1"]},
+        "No se pudo adaptar la carta por un error técnico. "
+        "Revisa la configuración local y vuelve a intentarlo.",
+    ),
+)
+
+
+@pytest.mark.parametrize(
+    ("index", "entry", "lists", "generic"),
+    NEW_CELLS,
+    ids=[cell[1] for cell in NEW_CELLS],
+)
+def test_celdas_nuevas_muestran_errores_sin_traza(
     tailor_project: Path,
     fake_bootstrap: FakeBootstrap,
     capsys: pytest.CaptureFixture[str],
+    index: int,
+    entry: str,
+    lists: dict[str, list[str]],
+    generic: str,
 ) -> None:
-    """Escenario 18: `message` del error conocido o texto genérico, sin traza."""
-    shortlist = Shortlist(offers=(_offer(1, 90),))
+    """Escenario 21: `message` del error conocido o texto genérico, sin traza."""
     message = "Falta la variable OPENCODE_API_KEY."
-    fake_bootstrap.tailor_error = real_bootstrap.DailyShortlistError(message)
+    fake_bootstrap.entry_errors[entry] = real_bootstrap.DailyShortlistError(message)
 
-    _, out = _run_tailor_cell(shortlist, capsys=capsys)
+    _, out = _run_step(index, capsys=capsys, lists=lists)
 
     assert out.strip() == message
     assert "Traceback" not in out
 
-    fake_bootstrap.tailor_error = RuntimeError(f"fallo con {SECRET}")
+    fake_bootstrap.entry_errors[entry] = RuntimeError(f"fallo con {SECRET}")
 
-    _, out = _run_tailor_cell(shortlist, capsys=capsys)
+    _, out = _run_step(index, capsys=capsys, lists=lists)
 
-    assert out.strip() == (
-        "No se pudo adaptar el CV y la carta por un error técnico. "
-        "Revisa la configuración local y vuelve a intentarlo."
-    )
+    assert out.strip() == generic
     assert SECRET not in out
     assert "Traceback" not in out
     assert "RuntimeError" not in out

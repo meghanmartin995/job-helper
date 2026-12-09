@@ -1,14 +1,15 @@
-"""Pruebas de la composición `tailor_shortlist_applications` (escenarios 13 a 15).
+"""Pruebas de la composición `build_tailor_applications_service`.
 
-El generador de OpenCode se sustituye por un doble: ninguna prueba llama a la
-API ni a la red. Los modelos y la carpeta de candidaturas viven en `tmp_path`.
-`AiSettings` es el real, porque valida sin red, y el entorno se pasa por
-parámetro. Datos ficticios.
+Mem0 y el generador de OpenCode se sustituyen por dobles: ninguna prueba llama a
+la API, a Qdrant ni a la red. Los modelos y la carpeta de datos viven en
+`tmp_path`. `AiSettings` es el real, porque valida sin red. Datos ficticios.
 """
 
 from __future__ import annotations
 
 import importlib
+import inspect
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -16,61 +17,50 @@ import pytest
 
 from job_helper import bootstrap
 from job_helper.application.tailor_applications import (
+    TailorApplicationsCommand,
     TailoredApplication,
-    TailoringReport,
 )
-from job_helper.domain.fit_score import FitScore
-from job_helper.domain.modality import Modality
-from job_helper.domain.shortlist import ScoredOffer, Shortlist
+from job_helper.domain.application_document import ApplicationDocument
 from job_helper.domain.tailoring_prompt import TailoringPrompt
+from job_helper.infrastructure.ai.semantic_memory import AiSettings
+from job_helper.infrastructure.storage.template import TemplateLoadError
 
 tailor_module = importlib.import_module("job_helper.bootstrap.tailor_applications")
-DailyShortlistError = importlib.import_module(
-    "job_helper.bootstrap.list_daily_shortlist"
-).DailyShortlistError
 
-FAKE_KEY = "clave-ficticia-no-real-8"
-SECRET = "secreto-ficticio-8-en-error-tecnico"
-GENERIC_MESSAGE = (
-    "No se pudo adaptar el CV y la carta por un error técnico. "
-    "Revisa la configuración local y vuelve a intentarlo."
-)
+FAKE_KEY = "clave-ficticia-no-real-10"
 CV_TEXT = "# Ada Martín\n\n## Experiencia\n\n- Backend con Python.\n"
 LETTER_TEXT = "Hola, equipo de [Empresa]:\n\nOs escribo por [Puesto].\n"
+TITLE = "Backend Developer"
+COMPANY = "Ejemplo Software"
 
 
-def _environ() -> dict[str, str]:
-    return {
-        "OPENCODE_BASE_URL": "https://api.opencode.test/v1",
-        "OPENCODE_API_KEY": FAKE_KEY,
-    }
+def _ai() -> AiSettings:
+    return AiSettings(base_url="https://api.opencode.test/v1", api_key=FAKE_KEY)
 
 
-def _offer() -> ScoredOffer:
-    return ScoredOffer(
-        linkedin_id="4001",
-        title="Backend Developer",
-        company="Ejemplo Software",
-        modality=Modality.REMOTE,
-        url="https://www.linkedin.test/jobs/4001",
-        location=None,
-        company_trust_signals=(),
-        company_size=None,
-        fit=FitScore(
-            stack_fit=80,
-            seniority=70,
-            modality_and_location=60,
-            salary=50,
-            company_trust=40,
-            company_size=30,
-            total=70,
-        ),
-        description="Buscamos backend con Python.",
-    )
+class FakeMem0:
+    """Doble de Mem0 con una oferta guardada hace un día."""
+
+    def __init__(self) -> None:
+        saved_at = datetime.now(timezone.utc) - timedelta(days=1)
+        self.items = [
+            {
+                "id": "mem-1",
+                "memory": f"Título: {TITLE}\nDescripción: Buscamos backend con Python.",
+                "metadata": {
+                    "linkedin_id": "4001",
+                    "company": COMPANY,
+                    "saved_at": saved_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                },
+            }
+        ]
+
+    def get_all(self, **_: Any) -> dict[str, Any]:
+        return {"results": list(self.items)}
 
 
 class FakeGenerator:
-    """Doble de `OpenCodeChatGenerator`: devuelve un CV y luego una carta."""
+    """Doble de `OpenCodeChatGenerator`."""
 
     instances: list[FakeGenerator] = []
 
@@ -81,18 +71,23 @@ class FakeGenerator:
 
     def generate(self, prompt: TailoringPrompt) -> str:
         self.prompts.append(prompt)
-        if len(self.prompts) % 2:
-            return CV_TEXT
-        return (
-            "Hola, equipo de Ejemplo Software:\n\nOs escribo por Backend Developer.\n"
-        )
+        if "Carta modelo:" in prompt.content:
+            return f"Hola, equipo de {COMPANY}:\n\nOs escribo por {TITLE}.\n"
+        return CV_TEXT
 
 
 @pytest.fixture(autouse=True)
-def fake_generator(monkeypatch: pytest.MonkeyPatch) -> type[FakeGenerator]:
+def fakes(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     FakeGenerator.instances = []
+    calls: list[dict[str, Any]] = []
+
+    def fake_build(ai: AiSettings, *, data_dir: Path) -> FakeMem0:
+        calls.append({"ai": ai, "data_dir": data_dir})
+        return FakeMem0()
+
     monkeypatch.setattr(tailor_module, "OpenCodeChatGenerator", FakeGenerator)
-    return FakeGenerator
+    monkeypatch.setattr(tailor_module, "build_mem0_memory", fake_build)
+    return calls
 
 
 @pytest.fixture
@@ -104,113 +99,103 @@ def paths(tmp_path: Path) -> dict[str, Path]:
     return {
         "cv_path": cv_path,
         "cover_letter_path": cover_letter_path,
-        "applications_dir": tmp_path / "data" / "applications",
+        "data_dir": tmp_path / "data",
     }
 
 
-def _run(paths: dict[str, Path], environ: dict[str, str]) -> TailoringReport:
-    return bootstrap.tailor_shortlist_applications(
-        shortlist=Shortlist(offers=(_offer(),)),
-        environ=environ,
-        **paths,
-    )
+def _service(paths: dict[str, Path]) -> Any:
+    return bootstrap.build_tailor_applications_service(ai=_ai(), **paths)
 
 
-def _generated_calls() -> int:
-    return sum(len(generator.prompts) for generator in FakeGenerator.instances)
-
-
-def test_bootstrap_exporta_las_dos_entradas() -> None:
-    """RF-11: `job_helper.bootstrap` ofrece las dos funciones."""
-    assert "tailor_shortlist_applications" in bootstrap.__all__
+def test_firma_nueva_y_exportaciones() -> None:
+    """RF-13: firma con `data_dir`; `tailor_shortlist_applications` desaparece."""
+    params = inspect.signature(bootstrap.build_tailor_applications_service).parameters
+    assert list(params) == ["cv_path", "cover_letter_path", "data_dir", "ai"]
     assert "build_tailor_applications_service" in bootstrap.__all__
-    assert bootstrap.tailor_shortlist_applications is (
-        tailor_module.tailor_shortlist_applications
+    assert "tailor_shortlist_applications" not in bootstrap.__all__
+    assert not hasattr(bootstrap, "tailor_shortlist_applications")
+    assert not hasattr(tailor_module, "tailor_shortlist_applications")
+
+
+def test_construir_no_lee_modelos_ni_genera(
+    paths: dict[str, Path], fakes: list[dict[str, Any]]
+) -> None:
+    paths["cv_path"].unlink()
+
+    _service(paths)
+
+    assert FakeGenerator.instances[0].prompts == []
+    assert fakes[0]["data_dir"] == paths["data_dir"].resolve()
+    assert not (paths["data_dir"] / "applications").exists()
+
+
+def test_composicion_escribe_solo_el_cv(paths: dict[str, Path]) -> None:
+    """RF-06 por la composición: `data_dir/applications/<id>/cv.md`."""
+    report = _service(paths)(
+        TailorApplicationsCommand(
+            linkedin_ids=("4001", "desconocido"), document=ApplicationDocument.CV
+        )
     )
-
-
-def test_composicion_escribe_cv_y_carta(paths: dict[str, Path]) -> None:
-    """RF-03 por la composición: escribe en `<applications_dir>/<id>/`."""
-    report = _run(paths, _environ())
 
     (result,) = report.results
     assert isinstance(result, TailoredApplication)
-    folder = paths["applications_dir"].resolve() / "4001"
-    assert result.cv_path == folder / "cv.md"
-    assert result.cover_letter_path == folder / "cover-letter.md"
-    assert result.cv_path.read_text(encoding="utf-8").strip() == CV_TEXT.strip()
-    assert "Ejemplo Software" in result.cover_letter_path.read_text(encoding="utf-8")
+    folder = paths["data_dir"].resolve() / "applications" / "4001"
+    assert result.path == folder / "cv.md"
+    assert result.path.read_text(encoding="utf-8").strip() == CV_TEXT.strip()
+    assert [p.name for p in folder.iterdir()] == ["cv.md"]
+    assert report.unknown_ids == ("desconocido",)
     assert FakeGenerator.instances[0].settings.api_key == FAKE_KEY
 
 
-@pytest.mark.parametrize("state", ["ausente", "vacio"])
-def test_modelo_ausente_nombra_el_fichero(paths: dict[str, Path], state: str) -> None:
-    """Escenario 13: falta `cv.md` o está vacío; el error lo nombra y no genera."""
-    if state == "ausente":
-        paths["cv_path"].unlink()
-    else:
-        paths["cv_path"].write_text("  \n", encoding="utf-8")
+def test_composicion_cv_sin_carta_modelo(paths: dict[str, Path]) -> None:
+    """RF-09: el CV no necesita `cover-letter.md`."""
+    paths["cover_letter_path"].unlink()
 
-    with pytest.raises(DailyShortlistError) as excinfo:
-        _run(paths, _environ())
+    report = _service(paths)(
+        TailorApplicationsCommand(
+            linkedin_ids=("4001",), document=ApplicationDocument.CV
+        )
+    )
 
-    assert "cv.md" in excinfo.value.message
-    assert _generated_calls() == 0
-    assert not paths["applications_dir"].exists()
+    assert isinstance(report.results[0], TailoredApplication)
 
 
-def test_ajustes_ausentes_no_generan(
-    paths: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+def test_composicion_escribe_solo_la_carta(paths: dict[str, Path]) -> None:
+    report = _service(paths)(
+        TailorApplicationsCommand(
+            linkedin_ids=("4001",), document=ApplicationDocument.COVER_LETTER
+        )
+    )
+
+    (result,) = report.results
+    assert isinstance(result, TailoredApplication)
+    folder = paths["data_dir"].resolve() / "applications" / "4001"
+    assert result.path == folder / "cover-letter.md"
+    assert COMPANY in result.path.read_text(encoding="utf-8")
+    assert [p.name for p in folder.iterdir()] == ["cover-letter.md"]
+
+
+@pytest.mark.parametrize(
+    ("missing", "document"),
+    [
+        ("cv_path", ApplicationDocument.CV),
+        ("cv_path", ApplicationDocument.COVER_LETTER),
+        ("cover_letter_path", ApplicationDocument.COVER_LETTER),
+    ],
+    ids=["cv-sin-cv", "carta-sin-cv", "carta-sin-carta"],
+)
+def test_modelo_ausente_nombra_la_ruta(
+    paths: dict[str, Path], missing: str, document: ApplicationDocument
 ) -> None:
-    """Escenario 14: sin `OPENCODE_API_KEY`, no se leen los modelos ni se genera."""
-    loaded: list[Path] = []
-    real_source = tailor_module.FileTemplateSource
+    """CB-07: el error del adaptador nombra la ruta y no genera nada."""
+    paths[missing].unlink()
 
-    class RecordingSource(real_source):  # type: ignore[misc, valid-type]
-        def load(self) -> str:
-            loaded.append(self._path)
-            return super().load()
+    with pytest.raises(TemplateLoadError) as excinfo:
+        _service(paths)(
+            TailorApplicationsCommand(linkedin_ids=("4001",), document=document)
+        )
 
-    monkeypatch.setattr(tailor_module, "FileTemplateSource", RecordingSource)
-    environ = _environ()
-    del environ["OPENCODE_API_KEY"]
-
-    with pytest.raises(DailyShortlistError) as excinfo:
-        _run(paths, environ)
-
-    assert "OPENCODE_API_KEY" in excinfo.value.message
-    assert loaded == []
-    assert FakeGenerator.instances == []
-    assert not paths["applications_dir"].exists()
-
-
-def test_error_tecnico_mensaje_generico(
-    paths: dict[str, Path], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Escenario 15: un error no previsto sale con texto genérico, sin la causa."""
-    cause = RuntimeError(f"fallo con {SECRET} y {FAKE_KEY}")
-
-    def broken_service(**_: Any) -> Any:
-        def execute(_command: Any) -> TailoringReport:
-            raise cause
-
-        return execute
-
-    monkeypatch.setattr(tailor_module, "tailor_applications", broken_service)
-
-    with pytest.raises(DailyShortlistError) as excinfo:
-        _run(paths, _environ())
-
-    assert excinfo.value.message == GENERIC_MESSAGE
-    assert str(excinfo.value) == GENERIC_MESSAGE
-    assert SECRET not in str(excinfo.value)
-    assert FAKE_KEY not in str(excinfo.value)
-    assert excinfo.value.__cause__ is cause
-
-
-def test_informe_no_lleva_clave_ni_textos(paths: dict[str, Path]) -> None:
-    """RNF-05: el `repr` del informe no trae la clave ni el texto del CV."""
-    report = _run(paths, _environ())
-
-    assert FAKE_KEY not in repr(report)
-    assert CV_TEXT not in repr(report)
+    assert excinfo.value.path == paths[missing]
+    assert str(paths[missing]) in str(excinfo.value)
+    assert FakeGenerator.instances[0].prompts == []
+    assert not (paths["data_dir"] / "applications").exists()

@@ -13,11 +13,21 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from job_helper.application.semantic_memory import SemanticMemory
+from job_helper.domain.offer_retention import OFFER_BLOCK_AFTER, block_from_cutoff
 
-OFFER_BLOCK_AFTER = timedelta(days=30)
+__all__ = [
+    "OFFER_BLOCK_AFTER",
+    "OFFER_BLOCK_PERIOD_YEARS",
+    "PurgeOldOffersCommand",
+    "PurgeOldOffersResult",
+    "block_from_cutoff",
+    "delete_before_cutoff",
+    "purge_old_offers",
+]
+
 OFFER_BLOCK_PERIOD_YEARS = 5
 
 
@@ -31,11 +41,6 @@ class PurgeOldOffersResult:
     """Cuántas ofertas se suprimieron. Las bloqueadas no cuentan."""
 
     removed: int
-
-
-def block_from_cutoff(now: datetime) -> datetime:
-    """Inicio del bloqueo: `saved_at` anterior a este instante queda bloqueado."""
-    return now - OFFER_BLOCK_AFTER
 
 
 def delete_before_cutoff(now: datetime) -> datetime:

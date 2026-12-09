@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 from urllib.parse import urlparse
 
+from job_helper.application.saved_offer_source import SavedOffer
 from job_helper.application.semantic_memory import OfferMemory
 
 if TYPE_CHECKING:
@@ -33,6 +34,9 @@ MEM0_SUBDIR = "mem0"
 MEM0_HISTORY_FILE = "mem0_history.db"
 # Tope de `get_all` de Mem0: no pagina, así que el borrado lista hasta este número.
 _LIST_LIMIT = 10_000
+_TITLE_PREFIX = "Título: "
+_DESCRIPTION_PREFIX = "Descripción: "
+_NO_DESCRIPTION = "Sin descripción."
 
 
 class AiSettingsError(Exception):
@@ -120,7 +124,7 @@ class _Mem0Client(Protocol):
 
 
 class Mem0SemanticMemory:
-    """Satisface el puerto `SemanticMemory` de forma estructural.
+    """Satisface los puertos `SemanticMemory` y `SavedOfferSource` de forma estructural.
 
     Recibe un objeto de Mem0 ya construido. `history_db_path` es el historial
     SQLite de Mem0: el borrado de ofertas quita ahí sus filas, porque Mem0 no
@@ -206,6 +210,41 @@ class Mem0SemanticMemory:
             ) from None
         return removed
 
+    def load_saved_offers(self, *, saved_since: datetime) -> tuple[SavedOffer, ...]:
+        """Devuelve las ofertas con `saved_at` legible desde `saved_since`.
+
+        Lee de Mem0, sin enviar nada a la API, el texto y los metadatos de cada
+        oferta. El título y la descripción salen del texto guardado, la inversa
+        de `_offer_text`. Se descartan los elementos sin texto, sin
+        `linkedin_id`, con un texto que no empieza por el título o con
+        `saved_at` sin zona, y los bloqueados. De un ID repetido cuenta la
+        copia más reciente. El orden es de la más reciente a la más antigua.
+        """
+        try:
+            listed = self._memory.get_all(
+                filters={"user_id": OFFERS_USER_ID},
+                top_k=_LIST_LIMIT,
+                show_expired=True,
+            )
+            items = _items(listed)
+        except Exception as cause:
+            raise SemanticMemoryError(
+                "La memoria semántica no pudo listar las ofertas guardadas "
+                f"({type(cause).__name__})."
+            ) from None
+
+        latest: dict[str, SavedOffer] = {}
+        for item in items:
+            offer = _saved_offer(item)
+            if offer is None or offer.saved_at < saved_since:
+                continue
+            current = latest.get(offer.linkedin_id)
+            if current is None or offer.saved_at > current.saved_at:
+                latest[offer.linkedin_id] = offer
+        return tuple(
+            sorted(latest.values(), key=lambda offer: offer.saved_at, reverse=True)
+        )
+
     def _forget_history(self, memory_id: str) -> None:
         """Quita del historial SQLite de Mem0 las filas de `memory_id`.
 
@@ -265,8 +304,50 @@ def _saved_at(item: Mapping[str, Any]) -> datetime | None:
 
 def _offer_text(record: OfferMemory) -> str:
     """Texto de la oferta que se envía a la API: solo título y descripción."""
-    description = record.description or "Sin descripción."
-    return "\n".join([f"Título: {record.title}", f"Descripción: {description}"])
+    description = record.description or _NO_DESCRIPTION
+    return "\n".join(
+        [f"{_TITLE_PREFIX}{record.title}", f"{_DESCRIPTION_PREFIX}{description}"]
+    )
+
+
+def _saved_offer(item: Mapping[str, Any]) -> SavedOffer | None:
+    """Oferta guardada de un elemento de Mem0, o None si no se puede leer."""
+    saved_at = _saved_at(item)
+    metadata = item.get("metadata")
+    text = item.get("memory")
+    if saved_at is None or not isinstance(metadata, Mapping):
+        return None
+    linkedin_id = metadata.get("linkedin_id")
+    if not isinstance(linkedin_id, str) or not linkedin_id.strip():
+        return None
+    parsed = _parse_offer_text(text)
+    if parsed is None:
+        return None
+    title, description = parsed
+    company = metadata.get("company")
+    return SavedOffer(
+        linkedin_id=linkedin_id,
+        title=title,
+        company=company if isinstance(company, str) else "",
+        description=description,
+        saved_at=saved_at,
+    )
+
+
+def _parse_offer_text(text: Any) -> tuple[str, str | None] | None:
+    """Título y descripción del texto de `_offer_text`; None si no encaja."""
+    if not isinstance(text, str) or not text.startswith(_TITLE_PREFIX):
+        return None
+    title_line, _, rest = text.partition("\n")
+    title = title_line.removeprefix(_TITLE_PREFIX).strip()
+    if not title:
+        return None
+    if not rest.startswith(_DESCRIPTION_PREFIX):
+        return title, None
+    description = rest.removeprefix(_DESCRIPTION_PREFIX).strip()
+    if not description or description == _NO_DESCRIPTION:
+        return title, None
+    return title, description
 
 
 def _memory_error(subject: str, cause: BaseException) -> SemanticMemoryError:

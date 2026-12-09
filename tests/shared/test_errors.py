@@ -41,6 +41,7 @@ def test_catalog_is_shared() -> None:
         "unsupported_claims",
         "offer_not_named",
         "empty_text",
+        "not_markable",
     }
     assert REASONS["weights_sum"].kind == Kind.VALIDATION
     assert all(spec.kind == Kind.VALIDATION for spec in REASONS.values())
@@ -77,3 +78,15 @@ def test_motivos_de_la_adaptacion_son_de_validacion(entity: str, reason: str) ->
     assert exc_info.value.code == f"{entity}.{reason}"
     assert exc_info.value.kind == Kind.VALIDATION
     assert exc_info.value.message == REASONS[reason].message
+
+
+def test_motivo_not_markable_es_de_validacion() -> None:
+    spec = REASONS["not_markable"]
+    assert spec.kind == Kind.VALIDATION
+    assert spec.message
+
+    with pytest.raises(DomainError) as exc_info:
+        fail("offer.state", "not_markable")
+    assert exc_info.value.code == "offer.state.not_markable"
+    assert exc_info.value.kind == Kind.VALIDATION
+    assert exc_info.value.message == spec.message

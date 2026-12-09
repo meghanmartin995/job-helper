@@ -4,14 +4,18 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import Final
 
-from job_helper.application.application_draft_store import (
-    ApplicationDraftStoreError,
-    SavedApplication,
-)
+from job_helper.application.application_draft_store import ApplicationDraftStoreError
+from job_helper.domain.application_document import ApplicationDocument
 
 CV_FILE = "cv.md"
 COVER_LETTER_FILE = "cover-letter.md"
+
+_FILE_BY_DOCUMENT: Final = {
+    ApplicationDocument.CV: CV_FILE,
+    ApplicationDocument.COVER_LETTER: COVER_LETTER_FILE,
+}
 
 _SAFE_ID = re.compile(r"[A-Za-z0-9_-]+")
 
@@ -22,23 +26,39 @@ class FileApplicationDraftStore:
     def __init__(self, root: str | Path = "data/applications") -> None:
         self._root = Path(root)
 
-    def save(self, *, linkedin_id: str, cv: str, cover_letter: str) -> SavedApplication:
-        if _SAFE_ID.fullmatch(linkedin_id) is None:
+    def save(
+        self, *, linkedin_id: str, document: ApplicationDocument, text: str
+    ) -> Path:
+        """Escribe solo el fichero de `document` y devuelve su ruta."""
+        if not _is_safe_id(linkedin_id):
             raise ApplicationDraftStoreError(
                 message="El ID de la oferta no es válido para nombrar su carpeta."
             )
 
         folder = self._root / linkedin_id
-        cv_path = folder / CV_FILE
-        cover_letter_path = folder / COVER_LETTER_FILE
+        path = folder / _FILE_BY_DOCUMENT[ApplicationDocument(document)]
         try:
             folder.mkdir(parents=True, exist_ok=True)
-            cv_path.write_text(cv, encoding="utf-8")
-            cover_letter_path.write_text(cover_letter, encoding="utf-8")
+            path.write_text(text, encoding="utf-8")
         except OSError as cause:
             raise ApplicationDraftStoreError(
                 message=f"No se pudo guardar la candidatura en {folder}.",
                 cause=cause,
             ) from cause
 
-        return SavedApplication(cv_path=cv_path, cover_letter_path=cover_letter_path)
+        return path
+
+    def find_drafts(self, linkedin_id: str) -> frozenset[ApplicationDocument]:
+        """Documentos cuyo fichero existe. Un ID inseguro no toca el disco."""
+        if not _is_safe_id(linkedin_id):
+            return frozenset()
+        folder = self._root / linkedin_id
+        return frozenset(
+            document
+            for document, name in _FILE_BY_DOCUMENT.items()
+            if (folder / name).is_file()
+        )
+
+
+def _is_safe_id(linkedin_id: str) -> bool:
+    return _SAFE_ID.fullmatch(linkedin_id) is not None
