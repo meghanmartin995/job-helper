@@ -1,4 +1,4 @@
-"""Pruebas del catálogo en shared (escenarios 2 y 3)."""
+"""Pruebas del catálogo en shared (escenarios 2 y 3; escenario 9 de la adaptación)."""
 
 from pathlib import Path
 
@@ -38,6 +38,9 @@ def test_catalog_is_shared() -> None:
         "several_locations",
         "geo_mismatch",
         "invalid_posted_within",
+        "unsupported_claims",
+        "offer_not_named",
+        "empty_text",
     }
     assert REASONS["weights_sum"].kind == Kind.VALIDATION
     assert all(spec.kind == Kind.VALIDATION for spec in REASONS.values())
@@ -54,3 +57,36 @@ def test_domain_error_factory() -> None:
     with pytest.raises(DomainError) as exc_info:
         fail("rubric", "weights_sum")
     assert exc_info.value.code == "rubric.weights_sum"
+
+
+@pytest.mark.parametrize(
+    ("entity", "reason"),
+    [
+        ("cv.text", "unsupported_claims"),
+        ("cover_letter.text", "unsupported_claims"),
+        ("cover_letter.text", "offer_not_named"),
+        ("cv.text", "empty_text"),
+    ],
+)
+def test_motivos_de_la_adaptacion_son_de_validacion(entity: str, reason: str) -> None:
+    assert REASONS[reason].kind == Kind.VALIDATION
+    assert REASONS[reason].message
+
+    with pytest.raises(DomainError) as exc_info:
+        fail(entity, reason)
+    assert exc_info.value.code == f"{entity}.{reason}"
+    assert exc_info.value.kind == Kind.VALIDATION
+    assert exc_info.value.message == REASONS[reason].message
+
+
+def test_mensaje_de_unsupported_claims_solo_da_los_modelos_por_fuente() -> None:
+    message = REASONS["unsupported_claims"].message.lower()
+
+    assert "modelos" in message
+    assert "carta" in message
+    assert "empresa" in message
+    assert "puesto" in message
+    assert "ni en la oferta" not in message
+    assert "o en la oferta" not in message
+    assert "están en la oferta" not in message
+    assert "descripción" not in message

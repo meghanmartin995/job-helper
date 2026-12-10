@@ -20,6 +20,11 @@ import pytest
 
 import job_helper
 from job_helper.application.browser_session import BrowserSessionError
+from job_helper.application.tailor_applications import (
+    TailoredApplication,
+    TailoringFailure,
+    TailoringReport,
+)
 from job_helper.domain.fit_score import FitScore
 from job_helper.domain.job_offer import AnnualSalary
 from job_helper.domain.modality import Modality
@@ -88,6 +93,9 @@ class FakeBootstrap:
         self.error: BaseException | None = None
         self.first_login_calls: list[object] = []
         self.first_login_error: BaseException | None = None
+        self.tailor_calls: list[dict[str, Any]] = []
+        self.tailor_result: TailoringReport = TailoringReport(results=())
+        self.tailor_error: BaseException | None = None
 
     def list_daily_shortlist(self, **kwargs: Any) -> Shortlist:
         self.calls.append(kwargs)
@@ -100,8 +108,15 @@ class FakeBootstrap:
         if self.first_login_error is not None:
             raise self.first_login_error
 
+    def tailor_shortlist_applications(self, **kwargs: Any) -> TailoringReport:
+        self.tailor_calls.append(kwargs)
+        if self.tailor_error is not None:
+            raise self.tailor_error
+        return self.tailor_result
+
     def as_module(self) -> types.ModuleType:
         module = types.ModuleType("job_helper.bootstrap")
+        module.tailor_shortlist_applications = self.tailor_shortlist_applications  # type: ignore[attr-defined]
         module.list_daily_shortlist = self.list_daily_shortlist  # type: ignore[attr-defined]
         module.first_login = self.first_login  # type: ignore[attr-defined]
         module.DailyShortlistError = real_bootstrap.DailyShortlistError  # type: ignore[attr-defined]
@@ -336,7 +351,7 @@ def test_notebook_no_importa_capas_internas() -> None:
 
 
 def test_notebook_tiene_las_celdas_previstas() -> None:
-    """Orden: preparación, login, ejecución, resultados y solución de problemas."""
+    """Escenario 19: preparación, login, ejecución, resultados, paso 5 y problemas."""
     cells = _load_notebook()["cells"]
 
     assert [cell["cell_type"] for cell in cells] == [
@@ -350,10 +365,18 @@ def test_notebook_tiene_las_celdas_previstas() -> None:
         "markdown",
         "code",
         "markdown",
+        "code",
+        "markdown",
     ]
     assert "list_daily_shortlist(" in _source(cells[6])
     assert _source(cells[6]).count("list_daily_shortlist(") == 1
     assert _source(cells[4]).count("bootstrap.first_login()") == 1
+    assert "for position, offer in enumerate(shortlist.offers" in _source(cells[8])
+    assert _source(cells[9]).startswith("## Paso 5")
+    assert _source(cells[10]).count("bootstrap.tailor_shortlist_applications(") == 1
+    assert "list_daily_shortlist" not in _source(cells[10])
+    assert _source(cells[11]).startswith("## Solución de problemas")
+    assert "5." in _source(cells[0])
 
 
 def test_notebook_documenta_los_pasos_del_login_y_los_errores() -> None:
@@ -429,3 +452,143 @@ def test_muestra_salario_ofrecido_y_antiguedad(
     assert "Salario ofrecido: no publicado" in out
     assert out.count("Publicada: hace 3 días") == 1
     assert out.count("Publicada:") == 1
+
+
+TAILOR_CELL = 4
+
+
+@pytest.fixture
+def tailor_project(project: Path) -> Path:
+    """Raíz ficticia con `cv.md` y `cover-letter.md` además de lo anterior."""
+    (project / "cv.md").write_text("cv ficticio\n", encoding="utf-8")
+    (project / "cover-letter.md").write_text("carta ficticia\n", encoding="utf-8")
+    return project
+
+
+def _run_tailor_cell(
+    shortlist: Shortlist | None,
+    *,
+    capsys: pytest.CaptureFixture[str],
+) -> tuple[dict[str, Any], str]:
+    """Prepara el entorno, fija `shortlist` y ejecuta solo la celda del paso 5."""
+    namespace, _ = _run_cells(0, capsys=capsys)
+    namespace["shortlist"] = shortlist
+    return _run_cells(TAILOR_CELL, capsys=capsys, namespace=namespace)
+
+
+def test_celda_de_candidaturas_imprime_rutas_y_fallos(
+    tailor_project: Path,
+    fake_bootstrap: FakeBootstrap,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Escenario 16: rutas relativas de la generada y mensaje de la fallida."""
+    import os
+
+    shortlist = Shortlist(offers=(_offer(1, 90), _offer(2, 80)))
+    folder = tailor_project / "data" / "applications" / "id-1"
+    fake_bootstrap.tailor_result = TailoringReport(
+        results=(
+            TailoredApplication(
+                linkedin_id="id-1",
+                title="Oferta 1",
+                company="Empresa 1",
+                cv_path=folder / "cv.md",
+                cover_letter_path=folder / "cover-letter.md",
+            ),
+            TailoringFailure(
+                linkedin_id="id-2",
+                title="Oferta 2",
+                company="Empresa 2",
+                message="La carta generada no nombra la empresa o el puesto.",
+                unsupported=("Kubernetes", "12"),
+            ),
+        )
+    )
+
+    namespace, out = _run_tailor_cell(shortlist, capsys=capsys)
+
+    assert len(fake_bootstrap.tailor_calls) == 1
+    call = fake_bootstrap.tailor_calls[0]
+    assert call["shortlist"] is shortlist
+    assert call["environ"] is os.environ
+    assert call["cv_path"] == tailor_project / "cv.md"
+    assert call["cover_letter_path"] == tailor_project / "cover-letter.md"
+    assert call["applications_dir"] == tailor_project / "data" / "applications"
+    assert fake_bootstrap.calls == []
+
+    assert "Oferta 1 — Empresa 1" in out
+    assert os.path.join("data", "applications", "id-1", "cv.md") in out
+    assert os.path.join("data", "applications", "id-1", "cover-letter.md") in out
+    assert str(tailor_project) not in out
+    assert "Oferta 2 — Empresa 2" in out
+    assert "La carta generada no nombra la empresa o el puesto." in out
+    assert "Kubernetes, 12" in out
+    assert out.index("Oferta 1 ") < out.index("Oferta 2 ")
+    assert namespace["shortlist"] is shortlist
+    assert shortlist == Shortlist(offers=(_offer(1, 90), _offer(2, 80)))
+    assert "Traceback" not in out
+
+
+@pytest.mark.parametrize(
+    ("case", "expected"),
+    [
+        ("sin_shortlist", "No hay shortlist"),
+        ("vacia", "no tiene ofertas"),
+        ("sin_cv", "cv.md"),
+        ("sin_carta", "cover-letter.md"),
+    ],
+)
+def test_celda_de_candidaturas_sin_shortlist_o_sin_modelos(
+    tailor_project: Path,
+    fake_bootstrap: FakeBootstrap,
+    capsys: pytest.CaptureFixture[str],
+    case: str,
+    expected: str,
+) -> None:
+    """Escenario 17: avisa y no llama a `tailor_shortlist_applications`."""
+    shortlist: Shortlist | None = Shortlist(offers=(_offer(1, 90),))
+    if case == "sin_shortlist":
+        shortlist = None
+    elif case == "vacia":
+        shortlist = Shortlist(offers=())
+    elif case == "sin_cv":
+        (tailor_project / "cv.md").unlink()
+    else:
+        (tailor_project / "cover-letter.md").unlink()
+
+    namespace, out = _run_tailor_cell(shortlist, capsys=capsys)
+
+    assert expected in out
+    assert out.strip()
+    assert fake_bootstrap.tailor_calls == []
+    assert fake_bootstrap.calls == []
+    assert namespace["shortlist"] is shortlist
+    assert "Traceback" not in out
+
+
+def test_celda_de_candidaturas_muestra_errores_sin_traza(
+    tailor_project: Path,
+    fake_bootstrap: FakeBootstrap,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Escenario 18: `message` del error conocido o texto genérico, sin traza."""
+    shortlist = Shortlist(offers=(_offer(1, 90),))
+    message = "Falta la variable OPENCODE_API_KEY."
+    fake_bootstrap.tailor_error = real_bootstrap.DailyShortlistError(message)
+
+    _, out = _run_tailor_cell(shortlist, capsys=capsys)
+
+    assert out.strip() == message
+    assert "Traceback" not in out
+
+    fake_bootstrap.tailor_error = RuntimeError(f"fallo con {SECRET}")
+
+    _, out = _run_tailor_cell(shortlist, capsys=capsys)
+
+    assert out.strip() == (
+        "No se pudo adaptar el CV y la carta por un error técnico. "
+        "Revisa la configuración local y vuelve a intentarlo."
+    )
+    assert SECRET not in out
+    assert "Traceback" not in out
+    assert "RuntimeError" not in out

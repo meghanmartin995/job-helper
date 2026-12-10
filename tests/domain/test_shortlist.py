@@ -14,7 +14,7 @@ from pydantic import ValidationError
 from job_helper.domain.criteria import Criteria
 from job_helper.domain.fit_score import FitScore
 from job_helper.domain.modality import Modality
-from job_helper.domain.shortlist import ScoredOffer, select_shortlist
+from job_helper.domain.shortlist import ScoredOffer, Shortlist, select_shortlist
 
 CriteriaFactory = Callable[..., Criteria]
 
@@ -186,3 +186,17 @@ def test_shortlist_output_never_carries_hiring_contact(
     dumped = shortlist.model_dump()
     assert "hiring_contact" not in dumped
     assert "hiring_contact" not in dumped["offers"][0]
+
+
+def test_repr_no_muestra_la_descripcion() -> None:
+    description = "DESCRIPCION-RECONOCIBLE-7f3a con texto de la oferta"
+    offer = _scored("1", 80).model_copy(update={"description": description})
+    shortlist = Shortlist(offers=(offer,))
+
+    for text in (repr(offer), str(offer), repr(shortlist), str(shortlist)):
+        assert description not in text
+        assert "DESCRIPCION-RECONOCIBLE" not in text
+    assert "linkedin_id='1'" in repr(offer)
+    assert offer.description == description
+    assert shortlist.offers[0].description == description
+    assert offer == _scored("1", 80).model_copy(update={"description": description})

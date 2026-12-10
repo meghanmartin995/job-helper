@@ -15,6 +15,8 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Final
 
+from pydantic import Field
+
 from job_helper.domain.criteria import Limits
 from job_helper.domain.fit_score import FitScore
 from job_helper.domain.job_offer import AnnualSalary, CompanyTrustSignal
@@ -36,6 +38,7 @@ class ScoredOffer(DomainModel):
     fit: FitScore
     salary: AnnualSalary | None = None
     posted_ago: str | None = None
+    description: str | None = Field(default=None, repr=False)
 
 
 class Shortlist(DomainModel):
