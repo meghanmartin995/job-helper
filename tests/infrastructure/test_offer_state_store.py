@@ -278,3 +278,81 @@ def test_close_is_idempotent(tmp_path: Path) -> None:
     store = _open(tmp_path / "offer-state.sqlite")
     store.close()
     store.close()
+
+
+def test_load_states(tmp_path: Path) -> None:
+    """Escenario 16: cada ID con su estado; `load_known_ids` sigue con los tres."""
+    store = _open_with_clock(tmp_path / "offer-state.sqlite", FixedClock(_FIXED_AT))
+    try:
+        store.mark_state("6001", OfferState.VISTO)
+        store.mark_state("6002", OfferState.REVISADO)
+        store.mark_rejected("6003")
+
+        states = store.load_states()
+        known = store.load_known_ids()
+    finally:
+        store.close()
+
+    assert dict(states) == {
+        "6001": OfferState.VISTO,
+        "6002": OfferState.REVISADO,
+        "6003": OfferState.RECHAZADO,
+    }
+    assert known == frozenset({"6001", "6002", "6003"})
+
+
+def test_revisado_guarda_estado_y_fecha(tmp_path: Path) -> None:
+    """RNF-08: marcar guarda solo el estado y la fecha de marcado."""
+    db = tmp_path / "offer-state.sqlite"
+    store = _open_with_clock(db, FixedClock(_FIXED_AT))
+    store.mark_state("6101", OfferState.REVISADO)
+    store.close()
+
+    assert _raw_values(db)["6101"] == {
+        "state": "revisado",
+        "marked_at": "2026-12-03T10:15:30Z",
+    }
+
+
+def test_load_states_cubre_todas_las_paginas(tmp_path: Path) -> None:
+    store = _open(tmp_path / "offer-state.sqlite")
+    try:
+        ids = [str(7000 + i) for i in range(205)]
+        for linkedin_id in ids:
+            store.mark_state(linkedin_id, OfferState.REVISADO)
+
+        states = store.load_states()
+    finally:
+        store.close()
+
+    assert set(states) == set(ids)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [{"state": "archivado"}, {"state": None}, {"marked_at": "2026-12-03T10:15:30Z"}],
+    ids=["desconocido", "nulo", "sin-estado"],
+)
+def test_load_states_ignora_estados_que_no_son_de_offer_state(
+    tmp_path: Path, value: dict[str, Any]
+) -> None:
+    """CB-04: el valor raro no sale en `load_states`, pero el ID sigue conocido."""
+    db = tmp_path / "offer-state.sqlite"
+    _open(db).close()
+    conn = sqlite3.connect(db, isolation_level=None)
+    try:
+        raw = SqliteStore(conn)
+        raw.put(_NAMESPACE, "6201", value)
+        raw.put(_NAMESPACE, "6202", {"state": "revisado"})
+    finally:
+        conn.close()
+
+    store = _open(db)
+    try:
+        states = store.load_states()
+        known = store.load_known_ids()
+    finally:
+        store.close()
+
+    assert dict(states) == {"6202": OfferState.REVISADO}
+    assert {"6201", "6202"} <= known

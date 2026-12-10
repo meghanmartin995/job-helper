@@ -11,6 +11,8 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 PROFILE_EXAMPLE = ROOT / "profile.example.md"
 CRITERIA_EXAMPLE = ROOT / "criteria.example.yaml"
+CV_EXAMPLE = ROOT / "cv.example.md"
+COVER_LETTER_EXAMPLE = ROOT / "cover-letter.example.md"
 
 TRUST_SIGNALS = [
     "verified_page",
@@ -160,3 +162,20 @@ def test_real_profile_and_criteria_are_ignored() -> None:
 def test_example_templates_are_not_ignored() -> None:
     assert _git_check_ignore("profile.example.md") == 1
     assert _git_check_ignore("criteria.example.yaml") == 1
+
+
+def test_application_templates_exist_and_are_versioned() -> None:
+    profile = PROFILE_EXAMPLE.read_text(encoding="utf-8")
+    for template in (CV_EXAMPLE, COVER_LETTER_EXAMPLE):
+        text = template.read_text(encoding="utf-8")
+        assert re.search(r"^#{1,3}\s+\S", text, re.MULTILINE), template.name
+        assert "Ada Martín" in text
+        assert "Ada Martín" in profile
+        assert _git_check_ignore(template.name) == 1
+    assert "Ejemplo Software S.L." in CV_EXAMPLE.read_text(encoding="utf-8")
+    assert _markdown_headers(CV_EXAMPLE.read_text(encoding="utf-8"))
+
+
+def test_real_cv_and_cover_letter_are_ignored() -> None:
+    assert _git_check_ignore("cv.md") == 0
+    assert _git_check_ignore("cover-letter.md") == 0

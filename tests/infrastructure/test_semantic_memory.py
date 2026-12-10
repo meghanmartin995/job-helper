@@ -19,6 +19,7 @@ from typing import Any
 import pytest
 
 import job_helper
+from job_helper.application.saved_offer_source import SavedOffer, SavedOfferSource
 from job_helper.application.semantic_memory import OfferMemory, SemanticMemory
 from job_helper.infrastructure.ai.semantic_memory import (
     EMBEDDING_MODEL,
@@ -687,7 +688,11 @@ class FakeListingMem0:
         if self.fail_list:
             raise RuntimeError(f"fallo al listar con {FAKE_KEY}")
         results = [
-            {"id": item["id"], "metadata": item.get("metadata")}
+            {
+                "id": item["id"],
+                "metadata": item.get("metadata"),
+                **({"memory": item["memory"]} if "memory" in item else {}),
+            }
             for item in self.items
             if item["user_id"] == filters.get("user_id")
         ]
@@ -855,3 +860,273 @@ def test_fallo_al_listar_no_expone_clave() -> None:
     rendered = "".join(traceback.format_exception(excinfo.value))
     for text in (str(excinfo.value), repr(excinfo.value), rendered):
         assert FAKE_KEY not in text
+
+
+# --- Ofertas guardadas (escenario 1, CB-01 a CB-03 y CB-06) -----------------
+
+NOW = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
+SAVED_SINCE = NOW - timedelta(days=30)
+
+
+def _iso(moment: datetime) -> str:
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _saved_item(
+    memory_id: str,
+    *,
+    linkedin_id: Any = "3001",
+    days_ago: int | None = 2,
+    title: str = "Analista de datos",
+    description: str = "Descripción ficticia del puesto.",
+    company: Any = "Empresa Ficticia",
+    memory: Any = None,
+    saved_at: Any = None,
+    user_id: str = OFFERS_USER_ID,
+) -> dict[str, Any]:
+    metadata: dict[str, Any] = {"company": company, "url": "u", "total": 80}
+    if linkedin_id is not None:
+        metadata["linkedin_id"] = linkedin_id
+    if saved_at is not None:
+        metadata["saved_at"] = saved_at
+    elif days_ago is not None:
+        metadata["saved_at"] = _iso(NOW - timedelta(days=days_ago))
+    text = (
+        memory if memory is not None else f"Título: {title}\nDescripción: {description}"
+    )
+    return {"id": memory_id, "user_id": user_id, "metadata": metadata, "memory": text}
+
+
+class RoundTripMem0:
+    """Doble de Mem0 que guarda con `add` y devuelve lo guardado con `get_all`."""
+
+    def __init__(self) -> None:
+        self.items: list[dict[str, Any]] = []
+
+    def add(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        user_id: str,
+        metadata: dict[str, Any] | None = None,
+        infer: bool = True,
+    ) -> Any:
+        memory_id = f"mem-{len(self.items)}"
+        self.items.append(
+            {
+                "id": memory_id,
+                "user_id": user_id,
+                "metadata": metadata,
+                "memory": messages[0]["content"],
+            }
+        )
+        return {"results": [{"id": memory_id, "event": "ADD"}]}
+
+    def delete_all(self, *, user_id: str) -> None:
+        self.items = [i for i in self.items if i["user_id"] != user_id]
+
+    def get_all(
+        self, *, filters: dict[str, Any], top_k: int, show_expired: bool = False
+    ) -> dict[str, Any]:
+        return {
+            "results": [
+                {k: v for k, v in item.items() if k != "user_id"}
+                for item in self.items
+                if item["user_id"] == filters.get("user_id")
+            ]
+        }
+
+
+def test_adapter_satisfies_saved_offer_source_port() -> None:
+    assert isinstance(Mem0SemanticMemory(FakeListingMem0([])), SavedOfferSource)
+
+
+def test_load_saved_offers_solo_las_no_bloqueadas() -> None:
+    """Escenario 1: solo la de hace 2 días, con todos sus campos."""
+    fake = FakeListingMem0(
+        [
+            _saved_item("m-reciente", linkedin_id="3001", days_ago=2),
+            _saved_item("m-antigua", linkedin_id="3002", days_ago=40),
+            _saved_item("m-sin-fecha", linkedin_id="3003", days_ago=None),
+            _saved_item("m-perfil", linkedin_id="3004", user_id=PROFILE_USER_ID),
+        ]
+    )
+
+    offers = Mem0SemanticMemory(fake).load_saved_offers(saved_since=SAVED_SINCE)
+
+    assert offers == (
+        SavedOffer(
+            linkedin_id="3001",
+            title="Analista de datos",
+            company="Empresa Ficticia",
+            description="Descripción ficticia del puesto.",
+            saved_at=NOW - timedelta(days=2),
+        ),
+    )
+    assert fake.list_calls == [
+        {"filters": {"user_id": OFFERS_USER_ID}, "top_k": fake.list_calls[0]["top_k"]}
+    ]
+    assert fake.list_calls[0]["top_k"] >= 1000
+    assert fake.deleted == []
+
+
+def test_load_saved_offers_incluye_el_inicio_exacto_del_bloqueo() -> None:
+    fake = FakeListingMem0([_saved_item("m", saved_at=_iso(SAVED_SINCE))])
+
+    offers = Mem0SemanticMemory(fake).load_saved_offers(saved_since=SAVED_SINCE)
+
+    assert [o.linkedin_id for o in offers] == ["3001"]
+
+
+def test_load_saved_offers_ida_y_vuelta_del_texto() -> None:
+    """Riesgo del plan: lo que escribe `remember_offer` se lee igual."""
+    fake = RoundTripMem0()
+    saved_at = NOW - timedelta(days=1)
+    memory = Mem0SemanticMemory(fake, clock=lambda: saved_at)
+    memory.remember_offer(
+        _offer(
+            linkedin_id="3101",
+            title="Ingeniera: datos y ML",
+            description="Primera línea.\nSegunda línea con Título: dentro.",
+        )
+    )
+    memory.remember_offer(_offer(linkedin_id="3102", description=None))
+    memory.remember_profile(FAKE_PROFILE)
+
+    offers = memory.load_saved_offers(saved_since=SAVED_SINCE)
+
+    by_id = {offer.linkedin_id: offer for offer in offers}
+    assert set(by_id) == {"3101", "3102"}
+    assert by_id["3101"].title == "Ingeniera: datos y ML"
+    assert by_id["3101"].company == "Empresa Ficticia"
+    assert by_id["3101"].description == (
+        "Primera línea.\nSegunda línea con Título: dentro."
+    )
+    assert by_id["3101"].saved_at == saved_at
+    assert by_id["3102"].description is None
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        pytest.param(_saved_item("m", memory=""), id="sin-texto"),
+        pytest.param(
+            {k: v for k, v in _saved_item("m").items() if k != "memory"},
+            id="sin-campo-memory",
+        ),
+        pytest.param(_saved_item("m", memory=123), id="texto-no-str"),
+        pytest.param(_saved_item("m", linkedin_id=None), id="sin-linkedin-id"),
+        pytest.param(_saved_item("m", linkedin_id="  "), id="linkedin-id-vacio"),
+        pytest.param(_saved_item("m", linkedin_id=3001), id="linkedin-id-no-str"),
+        pytest.param(
+            _saved_item("m", memory="Descripción: algo\nTítulo: x"),
+            id="texto-sin-titulo-al-inicio",
+        ),
+        pytest.param(
+            _saved_item("m", memory="Título: \nDescripción: x"), id="titulo-vacio"
+        ),
+        pytest.param(
+            _saved_item("m", saved_at="2026-12-08T12:00:00"), id="saved-at-sin-zona"
+        ),
+        pytest.param(_saved_item("m", saved_at="no-es-fecha"), id="saved-at-ilegible"),
+        pytest.param({**_saved_item("m"), "metadata": None}, id="sin-metadatos"),
+    ],
+)
+def test_load_saved_offers_descarta_elementos_ilegibles(item: dict[str, Any]) -> None:
+    """CB-01: lo que no se puede leer no es una oferta guardada."""
+    fake = FakeListingMem0([item, _saved_item("ok", linkedin_id="3999")])
+
+    offers = Mem0SemanticMemory(fake).load_saved_offers(saved_since=SAVED_SINCE)
+
+    assert [o.linkedin_id for o in offers] == ["3999"]
+
+
+def test_load_saved_offers_id_repetido_cuenta_la_copia_mas_reciente() -> None:
+    """CB-02: del mismo ID, la copia con `saved_at` más reciente."""
+    fake = FakeListingMem0(
+        [
+            _saved_item(
+                "m-vieja", linkedin_id="3201", days_ago=5, title="Título viejo"
+            ),
+            _saved_item(
+                "m-nueva", linkedin_id="3201", days_ago=1, title="Título nuevo"
+            ),
+            _saved_item(
+                "m-media", linkedin_id="3201", days_ago=3, title="Título medio"
+            ),
+        ]
+    )
+
+    offers = Mem0SemanticMemory(fake).load_saved_offers(saved_since=SAVED_SINCE)
+
+    assert len(offers) == 1
+    assert offers[0].title == "Título nuevo"
+    assert offers[0].saved_at == NOW - timedelta(days=1)
+
+
+def test_load_saved_offers_de_la_mas_reciente_a_la_mas_antigua() -> None:
+    fake = FakeListingMem0(
+        [
+            _saved_item("a", linkedin_id="3301", days_ago=10),
+            _saved_item("b", linkedin_id="3302", days_ago=1),
+            _saved_item("c", linkedin_id="3303", days_ago=5),
+        ]
+    )
+
+    offers = Mem0SemanticMemory(fake).load_saved_offers(saved_since=SAVED_SINCE)
+
+    assert [o.linkedin_id for o in offers] == ["3302", "3303", "3301"]
+
+
+@pytest.mark.parametrize(
+    "description",
+    ["Sin descripción.", "", "   "],
+    ids=["aviso-fijo", "vacia", "espacios"],
+)
+def test_load_saved_offers_aviso_sin_descripcion_es_none(description: str) -> None:
+    """CB-03: el aviso fijo de oferta sin descripción se lee como `None`."""
+    fake = FakeListingMem0([_saved_item("m", description=description)])
+
+    (offer,) = Mem0SemanticMemory(fake).load_saved_offers(saved_since=SAVED_SINCE)
+
+    assert offer.description is None
+
+
+def test_load_saved_offers_empresa_ausente_queda_vacia() -> None:
+    fake = FakeListingMem0([_saved_item("m", company=None)])
+
+    (offer,) = Mem0SemanticMemory(fake).load_saved_offers(saved_since=SAVED_SINCE)
+
+    assert offer.company == ""
+
+
+def test_load_saved_offers_fallo_de_mem0_es_tecnico_sin_clave() -> None:
+    """CB-06: el fallo de Mem0 sale como `SemanticMemoryError` sin la causa."""
+    memory = Mem0SemanticMemory(FakeListingMem0([], fail_list=True))
+
+    with pytest.raises(SemanticMemoryError) as excinfo:
+        memory.load_saved_offers(saved_since=SAVED_SINCE)
+
+    assert excinfo.value.__cause__ is None
+    assert excinfo.value.__suppress_context__
+    rendered = "".join(traceback.format_exception(excinfo.value))
+    for text in (str(excinfo.value), repr(excinfo.value), rendered):
+        assert FAKE_KEY not in text
+
+
+def test_load_saved_offers_respuesta_sin_lista_es_tecnica() -> None:
+    class WeirdMem0:
+        def get_all(self, **_: Any) -> Any:
+            return {"otra_cosa": []}
+
+    with pytest.raises(SemanticMemoryError):
+        Mem0SemanticMemory(WeirdMem0()).load_saved_offers(saved_since=SAVED_SINCE)
+
+
+def test_repr_de_la_oferta_guardada_no_muestra_la_descripcion() -> None:
+    fake = FakeListingMem0([_saved_item("m", description="TEXTO-PRIVADO-FICTICIO")])
+
+    (offer,) = Mem0SemanticMemory(fake).load_saved_offers(saved_since=SAVED_SINCE)
+
+    assert "TEXTO-PRIVADO-FICTICIO" not in repr(offer)
+    assert offer.description == "TEXTO-PRIVADO-FICTICIO"

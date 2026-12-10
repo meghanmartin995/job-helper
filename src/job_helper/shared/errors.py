@@ -48,6 +48,25 @@ REASONS: dict[str, ReasonSpec] = {
         kind=Kind.VALIDATION,
         message="La antigüedad de la publicación no es un valor válido.",
     ),
+    "unsupported_claims": ReasonSpec(
+        kind=Kind.VALIDATION,
+        message=(
+            "El texto generado trae cifras o términos que no están en los modelos;"
+            " la carta admite además la empresa y el puesto de la oferta."
+        ),
+    ),
+    "offer_not_named": ReasonSpec(
+        kind=Kind.VALIDATION,
+        message="La carta generada no nombra la empresa o el puesto de la oferta.",
+    ),
+    "empty_text": ReasonSpec(
+        kind=Kind.VALIDATION,
+        message="El texto generado está vacío.",
+    ),
+    "not_markable": ReasonSpec(
+        kind=Kind.VALIDATION,
+        message="Una oferta solo se puede marcar como vista o descartada.",
+    ),
 }
 
 
