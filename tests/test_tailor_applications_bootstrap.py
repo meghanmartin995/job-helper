@@ -19,11 +19,13 @@ from job_helper import bootstrap
 from job_helper.application.tailor_applications import (
     TailorApplicationsCommand,
     TailoredApplication,
+    TailoringFailure,
 )
 from job_helper.domain.application_document import ApplicationDocument
 from job_helper.domain.tailoring_prompt import TailoringPrompt
 from job_helper.infrastructure.ai.semantic_memory import AiSettings
 from job_helper.infrastructure.storage.template import TemplateLoadError
+from job_helper.shared.errors import REASONS
 
 tailor_module = importlib.import_module("job_helper.bootstrap.tailor_applications")
 
@@ -198,4 +200,44 @@ def test_modelo_ausente_nombra_la_ruta(
     assert excinfo.value.path == paths[missing]
     assert str(paths[missing]) in str(excinfo.value)
     assert FakeGenerator.instances[0].prompts == []
+    assert not (paths["data_dir"] / "applications").exists()
+
+
+class RequirementGenerator(FakeGenerator):
+    """Añade al texto un requisito de la oferta que no está en los modelos."""
+
+    def generate(self, prompt: TailoringPrompt) -> str:
+        return super().generate(prompt) + "\nDespliegues con Kubernetes.\n"
+
+
+@pytest.mark.parametrize(
+    "document",
+    [ApplicationDocument.CV, ApplicationDocument.COVER_LETTER],
+    ids=["cv", "carta"],
+)
+def test_composicion_senala_requisito_de_la_oferta_ausente_de_los_modelos(
+    paths: dict[str, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    document: ApplicationDocument,
+) -> None:
+    """La descripción pide Kubernetes; no respalda ni el CV ni la carta."""
+    monkeypatch.setattr(tailor_module, "OpenCodeChatGenerator", RequirementGenerator)
+    original = FakeMem0.__init__
+
+    def with_requirement(self: FakeMem0) -> None:
+        original(self)
+        self.items[0]["memory"] = f"Título: {TITLE}\nDescripción: Pedimos Kubernetes."
+
+    monkeypatch.setattr(FakeMem0, "__init__", with_requirement)
+
+    report = _service(paths)(
+        TailorApplicationsCommand(linkedin_ids=("4001",), document=document)
+    )
+
+    (result,) = report.results
+    assert isinstance(result, TailoringFailure)
+    assert result.message == REASONS["unsupported_claims"].message
+    assert result.unsupported == ("Kubernetes",)
+    (prompt,) = FakeGenerator.instances[0].prompts
+    assert "Pedimos Kubernetes." in prompt.content
     assert not (paths["data_dir"] / "applications").exists()

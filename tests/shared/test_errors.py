@@ -1,4 +1,4 @@
-"""Pruebas del catálogo en shared (escenarios 2 y 3)."""
+"""Pruebas del catálogo en shared (escenarios 2 y 3; escenario 9 de la adaptación)."""
 
 from pathlib import Path
 
@@ -90,3 +90,16 @@ def test_motivo_not_markable_es_de_validacion() -> None:
     assert exc_info.value.code == "offer.state.not_markable"
     assert exc_info.value.kind == Kind.VALIDATION
     assert exc_info.value.message == spec.message
+
+
+def test_mensaje_de_unsupported_claims_solo_da_los_modelos_por_fuente() -> None:
+    message = REASONS["unsupported_claims"].message.lower()
+
+    assert "modelos" in message
+    assert "carta" in message
+    assert "empresa" in message
+    assert "puesto" in message
+    assert "ni en la oferta" not in message
+    assert "o en la oferta" not in message
+    assert "están en la oferta" not in message
+    assert "descripción" not in message

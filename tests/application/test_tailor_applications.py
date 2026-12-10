@@ -1,8 +1,10 @@
 """Pruebas del caso de uso tailor_applications con dobles en memoria.
 
-Cubre los escenarios 7 a 12 y los casos de borde CB-05, CB-07 y CB-08. La
-memoria, el generador, las plantillas y el almacén son falsos: ninguna prueba
-llama a la API ni escribe en disco. Datos ficticios.
+Cubre los escenarios 7 a 12 y los casos de borde CB-05, CB-07 y CB-08, y las
+fuentes de cada guarda: el CV solo se respalda en el CV modelo y la carta en
+los modelos, la empresa y el puesto; la descripción de la oferta no es fuente.
+La memoria, el generador, las plantillas y el almacén son falsos: ninguna
+prueba llama a la API ni escribe en disco. Datos ficticios.
 """
 
 from __future__ import annotations
@@ -549,6 +551,7 @@ def test_oferta_sin_descripcion_usa_modelos_titulo_y_empresa() -> None:
 
 
 def test_sin_descripcion_un_termino_de_otra_oferta_no_vale() -> None:
+    # Las fuentes del CV son solo el CV modelo, haya o no descripción.
     no_description = _offer(
         "1004",
         title="Desarrolladora backend",
@@ -564,20 +567,214 @@ def test_sin_descripcion_un_termino_de_otra_oferta_no_vale() -> None:
     assert _failure(report, 0).unsupported == ("Django",)
 
 
-def test_termino_de_la_descripcion_es_fuente_valida() -> None:
+def test_termino_solo_de_la_descripcion_se_senala() -> None:
     offer = _offer(
         "1005",
         title="Desarrolladora backend",
         company="Acme Cloud S.L.",
         description="Usamos Django y 3 réplicas.",
     )
+    store = FakeStore()
     report = _run(
         ("1005",),
         FakeGenerator(cv=lambda o: _CV + "- Proyectos con Django en 3 réplicas.\n"),
+        store,
+        offers=(offer,),
+    )
+
+    failure = _failure(report, 0)
+    assert failure.message == _UNSUPPORTED
+    assert failure.unsupported == ("Django", "3")
+    assert store.saved == {}
+
+
+def test_termino_de_la_descripcion_y_del_cv_modelo_no_se_senala() -> None:
+    offer = _offer(
+        "1006",
+        title="Desarrolladora backend",
+        company="Acme Cloud S.L.",
+        description="Usamos PostgreSQL desde hace 5 años.",
+    )
+    report = _run(
+        ("1006",),
+        FakeGenerator(
+            cv=lambda o: _CV + "- Proyectos con PostgreSQL durante 5 años.\n"
+        ),
         offers=(offer,),
     )
 
     assert isinstance(report.results[0], TailoredApplication)
+
+
+@pytest.mark.parametrize(
+    ("title", "company", "added", "expected"),
+    [
+        pytest.param(
+            "Ingeniera Kotlin",
+            "Acme Cloud S.L.",
+            "- Proyectos con Kotlin.\n",
+            ("Kotlin",),
+            id="titulo",
+        ),
+        pytest.param(
+            "Desarrolladora backend",
+            "Zeta Cloud",
+            "- Proyectos para Zeta Cloud.\n",
+            ("Zeta", "Cloud"),
+            id="empresa",
+        ),
+    ],
+)
+def test_termino_del_titulo_o_la_empresa_en_el_cv_se_senala(
+    title: str, company: str, added: str, expected: tuple[str, ...]
+) -> None:
+    offer = _offer("1007", title=title, company=company, description=None)
+    generator = FakeGenerator(cv=lambda o: _CV + added)
+    store = FakeStore()
+
+    report = _run(("1007",), generator, store, offers=(offer,))
+
+    failure = _failure(report, 0)
+    assert failure.message == _UNSUPPORTED
+    assert failure.unsupported == expected
+    assert len(generator.prompts) == 1
+    assert store.saved == {}
+
+
+_SCENARIO_CV = "# Ada Martín\n\n## Experiencia\n\n- Python y Django durante 3 años.\n"
+_REQUIREMENTS = "Pedimos Kubernetes, AWS y 5 años de experiencia."
+_ADDED_REQUIREMENTS = "Despliegues con Kubernetes y AWS durante 5 años."
+
+
+def _requirements_offer(linkedin_id: str, title: str) -> SavedOffer:
+    return _offer(
+        linkedin_id,
+        title=title,
+        company="Acme Cloud S.L.",
+        description=_REQUIREMENTS,
+    )
+
+
+def test_requisito_de_la_oferta_ausente_del_cv_falla_el_cv() -> None:
+    first = _requirements_offer("2001", "Desarrolladora backend")
+    second = _requirements_offer("2002", "Ingeniera de datos")
+
+    def cv(offer: SavedOffer) -> str:
+        if offer is first:
+            return _SCENARIO_CV + f"- {_ADDED_REQUIREMENTS}\n"
+        return _SCENARIO_CV
+
+    generator = FakeGenerator(cv=cv)
+    store = FakeStore()
+    report = _run(
+        ("2001", "2002"),
+        generator,
+        store,
+        offers=(first, second),
+        cv=FakeTemplate(_SCENARIO_CV),
+    )
+
+    failure = _failure(report, 0)
+    assert failure.linkedin_id == "2001"
+    assert failure.message == _UNSUPPORTED
+    assert failure.unsupported == ("Kubernetes", "AWS", "5")
+    first_prompts = [p for p in generator.prompts if first.title in p.content]
+    assert len(first_prompts) == 1
+    assert _LETTER_MARK not in first_prompts[0].content
+    assert isinstance(report.results[1], TailoredApplication)
+    assert store.writes == [("2002", CV)]
+
+
+def test_requisito_de_la_oferta_ausente_de_los_modelos_falla_la_carta() -> None:
+    offer = _requirements_offer("2003", "Desarrolladora backend")
+
+    def letter(o: SavedOffer) -> str:
+        return _good_letter(o) + f"\n{_ADDED_REQUIREMENTS}\n"
+
+    generator = FakeGenerator(letter=letter)
+    store = FakeStore()
+    report = _run(
+        ("2003",),
+        generator,
+        store,
+        document=LETTER,
+        offers=(offer,),
+        cv=FakeTemplate(_SCENARIO_CV),
+    )
+
+    failure = _failure(report, 0)
+    assert failure.message == _UNSUPPORTED
+    assert failure.unsupported == ("Kubernetes", "AWS", "5")
+    assert len(generator.prompts) == 1
+    assert _LETTER_MARK in generator.prompts[0].content
+    assert store.saved == {}
+
+
+@pytest.mark.parametrize(
+    ("title", "company"),
+    [
+        pytest.param("Ingeniera Kubernetes", "Zeta GmbH", id="termino"),
+        pytest.param("Desarrolladora backend 2027", "Omega 360 S.L.", id="cifra"),
+    ],
+)
+def test_la_carta_puede_nombrar_empresa_y_puesto(title: str, company: str) -> None:
+    offer = _offer(
+        "2004",
+        title=title,
+        company=company,
+        description=f"Pedimos Kubernetes en {company}.",
+    )
+    store = FakeStore()
+
+    report = _run(("2004",), FakeGenerator(), store, document=LETTER, offers=(offer,))
+
+    assert isinstance(report.results[0], TailoredApplication)
+    assert store.saved == {("2004", LETTER): _good_letter(offer).strip()}
+
+
+def test_termino_de_la_descripcion_y_del_cv_modelo_no_se_senala_en_la_carta() -> None:
+    """CB-01 en la carta: la descripción no es fuente, pero `cv.md` sí."""
+    offer = _offer(
+        "2005",
+        title="Desarrolladora backend",
+        company="Acme Cloud S.L.",
+        description="Usamos PostgreSQL desde hace 5 años.",
+    )
+
+    def letter(o: SavedOffer) -> str:
+        return _good_letter(o) + "\nLlevo 5 años con PostgreSQL.\n"
+
+    report = _run(
+        ("2005",), FakeGenerator(letter=letter), document=LETTER, offers=(offer,)
+    )
+
+    assert isinstance(report.results[0], TailoredApplication)
+
+
+def test_fallo_de_la_carta_por_requisito_no_para_las_demas() -> None:
+    """CB-03 en la carta: la oferta señalada falla y la siguiente se guarda."""
+    first = _requirements_offer("2006", "Desarrolladora backend")
+    second = _requirements_offer("2007", "Ingeniera de datos")
+
+    def letter(o: SavedOffer) -> str:
+        extra = f"\n{_ADDED_REQUIREMENTS}\n" if o is first else ""
+        return _good_letter(o) + extra
+
+    store = FakeStore()
+    report = _run(
+        ("2006", "2007"),
+        FakeGenerator(letter=letter),
+        store,
+        document=LETTER,
+        offers=(first, second),
+        cv=FakeTemplate(_SCENARIO_CV),
+    )
+
+    failure = _failure(report, 0)
+    assert failure.linkedin_id == "2006"
+    assert failure.unsupported == ("Kubernetes", "AWS", "5")
+    assert isinstance(report.results[1], TailoredApplication)
+    assert store.writes == [("2007", LETTER)]
 
 
 def test_quita_la_valla_antes_de_la_guarda_y_de_guardar() -> None:

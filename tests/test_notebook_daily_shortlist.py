@@ -36,6 +36,7 @@ from job_helper.domain.fit_score import FitScore
 from job_helper.domain.job_offer import AnnualSalary
 from job_helper.domain.modality import Modality
 from job_helper.domain.shortlist import ScoredOffer, Shortlist
+from job_helper.shared.errors import REASONS
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 NOTEBOOK = REPO_ROOT / "notebooks" / "daily_shortlist.ipynb"
@@ -568,7 +569,7 @@ def _report(project: Path, document: ApplicationDocument) -> TailoringReport:
                 linkedin_id="id-2",
                 title="Oferta 2",
                 company="Empresa 2",
-                message="El texto generado trae cifras o términos no respaldados.",
+                message=REASONS["unsupported_claims"].message,
                 unsupported=("Kubernetes", "12"),
             ),
         ),
@@ -742,7 +743,7 @@ def test_celda_del_cv(
     assert f"CV: {os.path.join('data', 'applications', 'id-1', 'cv.md')}" in out
     assert str(tailor_project) not in out
     assert "2. Oferta 2 — Empresa 2" in out
-    assert "No generado: El texto generado trae cifras o términos" in out
+    assert f"No generado: {REASONS['unsupported_claims'].message}" in out
     assert "Señalado: Kubernetes, 12" in out
     assert "No son ofertas guardadas: id-9" in out
     assert out.index("Oferta 1 ") < out.index("Oferta 2 ") < out.index("id-9")
@@ -785,7 +786,7 @@ def test_celda_de_la_carta(
     expected_path = os.path.join("data", "applications", "id-1", "cover-letter.md")
     assert f"Carta: {expected_path}" in out
     assert str(tailor_project) not in out
-    assert "No generado: El texto generado trae cifras o términos" in out
+    assert f"No generado: {REASONS['unsupported_claims'].message}" in out
     assert "Señalado: Kubernetes, 12" in out
     assert "No son ofertas guardadas: id-9" in out
     assert "Traceback" not in out

@@ -5,6 +5,10 @@ numeración de lista al inicio de línea no cuenta. Un término técnico es una
 palabra con una mayúscula después del primer carácter, que mezcla letras y
 dígitos, que lleva `+`, `#`, `.` o `/`, o que empieza por mayúscula sin estar
 al principio de frase. Lo que aparece en alguna fuente no se señala.
+
+Fuentes de cada documento: el CV adaptado solo se respalda en el CV modelo; la
+carta adaptada, en el CV modelo, la carta modelo, la empresa y el título del
+puesto. La descripción de la oferta no es fuente de ninguno de los dos.
 """
 
 from __future__ import annotations
@@ -22,6 +26,20 @@ _LINE_START_MARKERS: Final = re.compile(r"^[\s#>*_+\-]*(?:\d+[.)][\s#>*_+\-]*)?$
 _SENTENCE_END: Final = (".", "!", "?", ":", "¿", "¡")
 _OPENING_CHARS: Final = " \t*_\"'«“(["
 _SYMBOL_BETWEEN: Final = re.compile(r"[^\W_][./][^\W_]")
+
+
+def cv_claim_sources(*, cv: str) -> tuple[str, ...]:
+    return (cv,)
+
+
+def cover_letter_claim_sources(
+    *,
+    cv: str,
+    cover_letter: str,
+    company: str,
+    title: str,
+) -> tuple[str, ...]:
+    return (cv, cover_letter, company, title)
 
 
 def find_unsupported_claims(text: str, *, sources: Sequence[str]) -> tuple[str, ...]:

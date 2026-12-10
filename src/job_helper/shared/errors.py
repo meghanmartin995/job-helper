@@ -51,8 +51,8 @@ REASONS: dict[str, ReasonSpec] = {
     "unsupported_claims": ReasonSpec(
         kind=Kind.VALIDATION,
         message=(
-            "El texto generado trae cifras o términos que no están en los modelos"
-            " ni en la oferta."
+            "El texto generado trae cifras o términos que no están en los modelos;"
+            " la carta admite además la empresa y el puesto de la oferta."
         ),
     ),
     "offer_not_named": ReasonSpec(

@@ -4,9 +4,10 @@ Recibe una lista de IDs y un documento, CV o carta, y genera solo ese documento
 para cada ID que es una oferta guardada, en el orden de la lista y sin repetir
 IDs. Los IDs que no son ofertas guardadas van aparte en el informe. Por cada
 oferta quita una valla de código que envuelva el texto, comprueba que no está
-vacío, que no trae cifras ni términos fuera de las fuentes y, en la carta, que
-nombra la empresa y el puesto, y guarda solo el fichero de ese documento. Un
-fallo en una oferta queda en el informe y el caso sigue con las demás.
+vacío, que no trae cifras ni términos fuera de las fuentes de ese documento
+(las fijan las reglas del dominio) y, en la carta, que nombra la empresa y el
+puesto, y guarda solo el fichero de ese documento. Un fallo en una oferta queda
+en el informe y el caso sigue con las demás.
 """
 
 from __future__ import annotations
@@ -24,7 +25,12 @@ from job_helper.application.saved_offer_source import SavedOffer, SavedOfferSour
 from job_helper.application.template_source import TemplateSource
 from job_helper.application.text_generator import TextGenerationError, TextGenerator
 from job_helper.domain.application_document import ApplicationDocument
-from job_helper.domain.invention_guard import find_unsupported_claims, names_offer
+from job_helper.domain.invention_guard import (
+    cover_letter_claim_sources,
+    cv_claim_sources,
+    find_unsupported_claims,
+    names_offer,
+)
 from job_helper.domain.offer_retention import block_from_cutoff
 from job_helper.domain.tailoring_prompt import (
     TailoringPrompt,
@@ -175,7 +181,6 @@ def _generate_document(
     templates: _Templates,
     generator: TextGenerator,
 ) -> str:
-    offer_sources = (offer.title, offer.company, offer.description or "")
     if document is ApplicationDocument.CV or templates.cover_letter is None:
         return _generate_checked(
             generator,
@@ -186,7 +191,7 @@ def _generate_document(
                 description=offer.description,
             ),
             label="cv.text",
-            sources=(templates.cv, *offer_sources),
+            sources=cv_claim_sources(cv=templates.cv),
         )
 
     letter = _generate_checked(
@@ -199,7 +204,12 @@ def _generate_document(
             description=offer.description,
         ),
         label="cover_letter.text",
-        sources=(templates.cover_letter, templates.cv, *offer_sources),
+        sources=cover_letter_claim_sources(
+            cv=templates.cv,
+            cover_letter=templates.cover_letter,
+            company=offer.company,
+            title=offer.title,
+        ),
     )
     if not names_offer(letter, company=offer.company, title=offer.title):
         fail("cover_letter.text", "offer_not_named")
