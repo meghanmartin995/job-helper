@@ -446,6 +446,7 @@ def test_no_personal_data_or_extra_fields_collected() -> None:
         "sector",
         "company_trust_signals",
         "company_size",
+        "posted_ago",
     }
     for offer in offers:
         assert set(offer.model_dump()) == allowed
