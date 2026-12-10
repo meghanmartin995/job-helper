@@ -15,7 +15,6 @@ from typing import Final
 from pydantic import Field
 
 from job_helper.domain.model import DomainModel
-from job_helper.domain.shortlist import ScoredOffer
 
 NO_THIRD_PARTIES_RULE: Final[str] = (
     "No reproduzcas los nombres de personas de contacto ni de otros terceros "
@@ -70,8 +69,19 @@ class TailoringPrompt(DomainModel):
     content: str = Field(repr=False)
 
 
-def build_cv_prompt(*, cv: str, offer: ScoredOffer) -> TailoringPrompt:
-    content = "\n\n".join((_offer_section(offer), _labelled("CV modelo", cv)))
+def build_cv_prompt(
+    *,
+    cv: str,
+    title: str,
+    company: str,
+    description: str | None,
+) -> TailoringPrompt:
+    content = "\n\n".join(
+        (
+            _offer_section(title=title, company=company, description=description),
+            _labelled("CV modelo", cv),
+        )
+    )
     return TailoringPrompt(instructions=_CV_INSTRUCTIONS, content=content)
 
 
@@ -79,11 +89,13 @@ def build_cover_letter_prompt(
     *,
     cover_letter: str,
     cv: str,
-    offer: ScoredOffer,
+    title: str,
+    company: str,
+    description: str | None,
 ) -> TailoringPrompt:
     content = "\n\n".join(
         (
-            _offer_section(offer),
+            _offer_section(title=title, company=company, description=description),
             _labelled("Carta modelo", cover_letter),
             _labelled("CV modelo", cv),
         )
@@ -99,13 +111,13 @@ def extract_document(text: str) -> str:
     return (match.group("body") or "").strip()
 
 
-def _offer_section(offer: ScoredOffer) -> str:
-    description = _without_markers(offer.description or "").strip() or _NO_DESCRIPTION
-    delimited = "\n".join((OFFER_DESCRIPTION_START, description, OFFER_DESCRIPTION_END))
+def _offer_section(*, title: str, company: str, description: str | None) -> str:
+    text = _without_markers(description or "").strip() or _NO_DESCRIPTION
+    delimited = "\n".join((OFFER_DESCRIPTION_START, text, OFFER_DESCRIPTION_END))
     return "\n\n".join(
         (
-            f"Puesto: {offer.title}",
-            f"Empresa: {offer.company}",
+            f"Puesto: {title}",
+            f"Empresa: {company}",
             _labelled("Descripción de la oferta", delimited),
         )
     )

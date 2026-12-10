@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -17,6 +17,14 @@ _PAGE_SIZE = 100
 
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _offer_state(value: object) -> OfferState | None:
+    raw = value.get("state") if isinstance(value, Mapping) else None
+    try:
+        return OfferState(raw)
+    except (TypeError, ValueError):
+        return None
 
 
 class SqliteOfferStateStore:
@@ -53,6 +61,24 @@ class SqliteOfferStateStore:
             known.update(item.key for item in page)
             if len(page) < _PAGE_SIZE:
                 return frozenset(known)
+            offset += _PAGE_SIZE
+
+    def load_states(self) -> Mapping[str, OfferState]:
+        """Devuelve el estado de cada ID guardado.
+
+        Recorre todas las páginas, como `load_known_ids`. Un valor que no es de
+        `OfferState` se ignora.
+        """
+        states: dict[str, OfferState] = {}
+        offset = 0
+        while True:
+            page = self._store.search(_NAMESPACE, limit=_PAGE_SIZE, offset=offset)
+            for item in page:
+                state = _offer_state(item.value)
+                if state is not None:
+                    states[item.key] = state
+            if len(page) < _PAGE_SIZE:
+                return states
             offset += _PAGE_SIZE
 
     def mark_state(self, linkedin_id: str, state: OfferState) -> None:

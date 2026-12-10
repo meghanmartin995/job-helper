@@ -63,6 +63,10 @@ REASONS: dict[str, ReasonSpec] = {
         kind=Kind.VALIDATION,
         message="El texto generado está vacío.",
     ),
+    "not_markable": ReasonSpec(
+        kind=Kind.VALIDATION,
+        message="Una oferta solo se puede marcar como vista o descartada.",
+    ),
 }
 
 
