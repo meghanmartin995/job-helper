@@ -2,9 +2,10 @@
 
 Por cada oferta, en el orden de la shortlist, genera el CV y la carta a partir
 de los modelos, quita una valla de código que envuelva el texto, comprueba que
-no está vacío, que no trae cifras ni términos fuera de las fuentes y que la
-carta nombra la empresa y el puesto, y guarda los dos ficheros. Un fallo en
-una oferta queda en el informe y el caso sigue con las demás.
+no está vacío, que no trae cifras ni términos fuera de las fuentes de cada
+documento (las fijan las reglas del dominio) y que la carta nombra la empresa
+y el puesto, y guarda los dos ficheros. Un fallo en una oferta queda en el
+informe y el caso sigue con las demás.
 """
 
 from __future__ import annotations
@@ -19,7 +20,12 @@ from job_helper.application.application_draft_store import (
 )
 from job_helper.application.template_source import TemplateSource
 from job_helper.application.text_generator import TextGenerationError, TextGenerator
-from job_helper.domain.invention_guard import find_unsupported_claims, names_offer
+from job_helper.domain.invention_guard import (
+    cover_letter_claim_sources,
+    cv_claim_sources,
+    find_unsupported_claims,
+    names_offer,
+)
 from job_helper.domain.shortlist import ScoredOffer
 from job_helper.domain.tailoring_prompt import (
     TailoringPrompt,
@@ -113,19 +119,12 @@ def _tailor_offer(
     generator: TextGenerator,
     store: ApplicationDraftStore,
 ) -> TailoredApplication | TailoringFailure:
-    sources = (
-        cv_template,
-        letter_template,
-        offer.title,
-        offer.company,
-        offer.description or "",
-    )
     try:
         tailored_cv = _generate_checked(
             generator,
             build_cv_prompt(cv=cv_template, offer=offer),
             label="cv.text",
-            sources=sources,
+            sources=cv_claim_sources(cv=cv_template),
         )
         tailored_letter = _generate_checked(
             generator,
@@ -133,7 +132,12 @@ def _tailor_offer(
                 cover_letter=letter_template, cv=cv_template, offer=offer
             ),
             label="cover_letter.text",
-            sources=sources,
+            sources=cover_letter_claim_sources(
+                cv=cv_template,
+                cover_letter=letter_template,
+                company=offer.company,
+                title=offer.title,
+            ),
         )
         if not names_offer(tailored_letter, company=offer.company, title=offer.title):
             fail("cover_letter.text", "offer_not_named")

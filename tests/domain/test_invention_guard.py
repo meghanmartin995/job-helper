@@ -1,13 +1,23 @@
-"""Pruebas de la guarda contra cifras y términos inventados (escenarios 3 a 6).
+"""Pruebas de la guarda contra cifras y términos inventados y de sus fuentes.
 
-Datos ficticios: Ada Martín y las plantillas de ejemplo de la raíz.
+`_SOURCES` es un conjunto arbitrario para probar `find_unsupported_claims`; las
+fuentes de cada documento las fijan `cv_claim_sources` y
+`cover_letter_claim_sources`. Datos ficticios: Ada Martín y las plantillas de
+ejemplo de la raíz.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from job_helper.domain.invention_guard import find_unsupported_claims, names_offer
+import pytest
+
+from job_helper.domain.invention_guard import (
+    cover_letter_claim_sources,
+    cv_claim_sources,
+    find_unsupported_claims,
+    names_offer,
+)
 
 _ROOT = Path(__file__).resolve().parents[2]
 _CV = (_ROOT / "cv.example.md").read_text(encoding="utf-8")
@@ -133,4 +143,57 @@ def test_names_offer() -> None:
         "Hola, equipo de Acme: puesto de Desarrolladora backend.",
         company=_COMPANY,
         title=_TITLE,
+    )
+
+
+def test_fuentes_del_cv_son_solo_el_cv_modelo() -> None:
+    assert cv_claim_sources(cv=_CV) == (_CV,)
+
+
+def test_fuentes_de_la_carta_no_llevan_la_descripcion() -> None:
+    sources = cover_letter_claim_sources(
+        cv=_CV, cover_letter=_LETTER, company=_COMPANY, title=_TITLE
+    )
+
+    assert sources == (_CV, _LETTER, _COMPANY, _TITLE)
+    assert _DESCRIPTION not in sources
+    assert _DESCRIPTION not in cv_claim_sources(cv=_CV)
+
+
+_SCENARIO_CV = "# Ada Martín\n\n- Python y Django durante 3 años.\n"
+
+
+@pytest.mark.parametrize(
+    "sources",
+    [
+        pytest.param(cv_claim_sources(cv=_SCENARIO_CV), id="cv"),
+        pytest.param(
+            cover_letter_claim_sources(
+                cv=_SCENARIO_CV, cover_letter=_LETTER, company=_COMPANY, title=_TITLE
+            ),
+            id="carta",
+        ),
+    ],
+)
+def test_requisito_de_la_oferta_ausente_del_cv_se_senala(
+    sources: tuple[str, ...],
+) -> None:
+    text = _SCENARIO_CV + "- Despliegues con Kubernetes y AWS durante 5 años.\n"
+
+    assert find_unsupported_claims(text, sources=sources) == ("Kubernetes", "AWS", "5")
+
+
+def test_la_carta_puede_nombrar_empresa_y_puesto_pero_el_cv_no() -> None:
+    company, title = "Zeta GmbH", "Ingeniera Kubernetes"
+    text = f"Os escribo por el puesto de {title} en {company}."
+    letter_sources = cover_letter_claim_sources(
+        cv=_SCENARIO_CV, cover_letter=_LETTER, company=company, title=title
+    )
+
+    assert find_unsupported_claims(text, sources=letter_sources) == ()
+    assert find_unsupported_claims(text, sources=cv_claim_sources(cv=_SCENARIO_CV)) == (
+        "Ingeniera",
+        "Kubernetes",
+        "Zeta",
+        "GmbH",
     )
